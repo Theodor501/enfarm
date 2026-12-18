@@ -1,0 +1,551 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Baloo 2", system-ui, sans-serif;
+  --font-sans: "Nunito", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #F4FBF2;
+    color: #142912;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@keyframes chibiHop {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes runnerBounce {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1.5deg);
+  }
+}
+
+@keyframes legRunA {
+  0%, 100% {
+    transform: rotate(-28deg);
+  }
+  50% {
+    transform: rotate(28deg);
+  }
+}
+
+@keyframes legRunB {
+  0%, 100% {
+    transform: rotate(28deg);
+  }
+  50% {
+    transform: rotate(-28deg);
+  }
+}
+
+@keyframes armSensorThrust {
+  0%, 100% {
+    transform: rotate(-6deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(6deg) translateY(-2px);
+  }
+}
+
+@keyframes roadScrollLeft {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes electricZap {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.3);
+  }
+  20% {
+    opacity: 1;
+    transform: scaleX(1.05);
+  }
+  45% {
+    opacity: 0.4;
+    transform: scaleX(0.95);
+  }
+  70% {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+  100% {
+    opacity: 0.9;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes pestZapped {
+  0% {
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1);
+    opacity: 1;
+  }
+  25% {
+    transform: scale(1.18) rotate(-10deg);
+    filter: brightness(2.2) drop-shadow(0 0 12px #38BDF8);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(0.95) rotate(12deg);
+    filter: brightness(1.8) drop-shadow(0 0 16px #FACC15);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(0.35) rotate(24deg);
+    filter: grayscale(1);
+    opacity: 0.25;
+  }
+}
+
+@keyframes tiredSlump {
+  0%, 100% {
+    transform: translateY(3px) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(6px) rotate(-5deg);
+  }
+}
+
+@keyframes sweatDrop {
+  0% {
+    transform: translateY(0px);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+
+@keyframes bossFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.05);
+  }
+}
+
+@keyframes bossShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  30% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  45% {
+    transform: translate3d(-3px, -2px, 0);
+  }
+  60% {
+    transform: translate3d(3px, 2px, 0);
+  }
+  75% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+}
+
+@keyframes correctScreenShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+  40% {
+    transform: translate3d(3px, -2px, 0);
+  }
+  60% {
+    transform: translate3d(-2px, -1px, 0);
+  }
+  80% {
+    transform: translate3d(2px, 1px, 0);
+  }
+}
+
+@keyframes correctOptionPop {
+  0% {
+    transform: scale(1) translateY(0);
+  }
+  45% {
+    transform: scale(1.04) translateY(-6px);
+  }
+  100% {
+    transform: scale(1.02) translateY(-3px);
+  }
+}
+
+@keyframes wrongRedToGrayCrack {
+  0% {
+    background-color: #FEE2E2;
+    border-color: #EF4444;
+    color: #991B1B;
+    transform: translateX(0);
+  }
+  25% {
+    background-color: #FCA5A5;
+    border-color: #DC2626;
+    transform: translateX(-4px);
+  }
+  50% {
+    background-color: #D1D5DB;
+    border-color: #6B7280;
+    transform: translateX(3px);
+  }
+  100% {
+    background-color: #E5E7EB;
+    border-color: #6B7280;
+    color: #4B5563;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-4px) scaleY(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes sensorBeam {
+  0% {
+    transform: translateX(-10px) scaleX(0.7);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translateX(8px) scaleX(1.05);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(26px) scaleX(0.8);
+    opacity: 0.1;
+  }
+}
+
+@keyframes streakShimmer {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+@keyframes streakPop {
+  0% {
+    transform: scale(0.86);
+  }
+  45% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes flamePulse {
+  0%, 100% {
+    transform: scale(1) rotate(-3deg);
+  }
+  50% {
+    transform: scale(1.16) rotate(4deg);
+  }
+}
+
+@keyframes podiumWinnerFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes capeFlutter {
+  0%, 100% {
+    transform: skewX(0deg) scaleX(1);
+  }
+  50% {
+    transform: skewX(-4deg) scaleX(1.06);
+  }
+}
+
+@keyframes spotlightSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-chibi-hop {
+  animation: chibiHop 1.8s ease-in-out infinite;
+}
+
+.animate-runner-bounce {
+  animation: runnerBounce 0.42s ease-in-out infinite;
+}
+
+.animate-leg-a {
+  transform-box: fill-box;
+  transform-origin: 50% 10%;
+  animation: legRunA 0.42s ease-in-out infinite;
+}
+
+.animate-leg-b {
+  transform-box: fill-box;
+  transform-origin: 50% 10%;
+  animation: legRunB 0.42s ease-in-out infinite;
+}
+
+.animate-arm-sensor {
+  transform-box: fill-box;
+  transform-origin: 20% 40%;
+  animation: armSensorThrust 0.42s ease-in-out infinite;
+}
+
+.animate-road-scroll {
+  animation: roadScrollLeft 3.4s linear infinite;
+}
+
+.animate-electric-zap {
+  transform-origin: left center;
+  animation: electricZap 0.45s ease-in-out 2 forwards;
+}
+
+.animate-pest-zapped {
+  animation: pestZapped 0.9s ease-out forwards;
+}
+
+.animate-tired-slump {
+  animation: tiredSlump 1.1s ease-in-out infinite;
+}
+
+.animate-sweat-drop {
+  animation: sweatDrop 0.9s ease-in infinite;
+}
+
+.animate-boss-float {
+  animation: bossFloat 1.4s ease-in-out infinite;
+}
+
+.animate-boss-shake {
+  animation: bossShake 0.55s ease-in-out 2;
+}
+
+.animate-correct-shake {
+  animation: correctScreenShake 0.4s ease-in-out 1;
+}
+
+.animate-correct-pop {
+  animation: correctOptionPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-wrong-crack {
+  animation: wrongRedToGrayCrack 0.75s ease-out forwards;
+}
+
+.animate-flame {
+  animation: flameFlicker 0.9s ease-in-out infinite;
+}
+
+.animate-sensor-beam {
+  animation: sensorBeam 1.2s ease-in-out infinite;
+}
+
+.animate-streak-shimmer {
+  animation: streakShimmer 1.8s ease-in-out infinite;
+}
+
+.animate-streak-pop {
+  animation: streakPop 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-flame-pulse {
+  animation: flamePulse 0.85s ease-in-out infinite;
+}
+
+.animate-podium-float {
+  animation: podiumWinnerFloat 2.4s ease-in-out infinite;
+}
+
+.animate-cape-flutter {
+  transform-box: fill-box;
+  transform-origin: 50% 10%;
+  animation: capeFlutter 1.4s ease-in-out infinite;
+}
+
+.animate-spotlight-spin {
+  animation: spotlightSpin 18s linear infinite;
+}
+
+@keyframes lobbyCloudDrift {
+  0%, 100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes lobbyDurianSway {
+  0%, 100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes lobbyDropFall {
+  0% {
+    transform: translateY(-4px) scale(0.85);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(18px) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes lobbyFloatUp {
+  0% {
+    transform: translateY(4px) scale(0.85);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-16px) scale(1.08);
+    opacity: 0;
+  }
+}
+
+@keyframes lobbySparkTwinkle {
+  0%, 100% {
+    transform: scale(0.75) rotate(-8deg);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.2) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@keyframes lobbyBeeBob {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  50% {
+    transform: translate(6px, -7px);
+  }
+}
+
+.animate-lobby-cloud {
+  animation: lobbyCloudDrift 7s ease-in-out infinite;
+}
+
+.animate-lobby-durian {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: lobbyDurianSway 3.4s ease-in-out infinite;
+}
+
+.animate-lobby-drop {
+  animation: lobbyDropFall 1.35s ease-in infinite;
+}
+
+.animate-lobby-float-up {
+  animation: lobbyFloatUp 2.1s ease-out infinite;
+}
+
+.animate-lobby-spark {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: lobbySparkTwinkle 1.1s ease-in-out infinite;
+}
+
+.animate-lobby-bee {
+  animation: lobbyBeeBob 2.6s ease-in-out infinite;
+}
+
+.bg-enfarm-pattern {
+  background-color: #F4FBF2;
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(34, 197, 94, 0.12), transparent 36%),
+    radial-gradient(circle at 88% 85%, rgba(48, 107, 27, 0.1), transparent 40%),
+    radial-gradient(rgba(48, 107, 27, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+.boss-fire-frame {
+  box-shadow: 0 0 0 2px #F59E0B, 0 0 28px rgba(239, 68, 68, 0.38), inset 0 0 24px rgba(245, 158, 11, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-chibi-hop,
+  .animate-runner-bounce,
+  .animate-leg-a,
+  .animate-leg-b,
+  .animate-arm-sensor,
+  .animate-road-scroll,
+  .animate-electric-zap,
+  .animate-pest-zapped,
+  .animate-tired-slump,
+  .animate-sweat-drop,
+  .animate-boss-float,
+  .animate-boss-shake,
+  .animate-correct-shake,
+  .animate-correct-pop,
+  .animate-wrong-crack,
+  .animate-flame,
+  .animate-sensor-beam,
+  .animate-streak-shimmer,
+  .animate-streak-pop,
+  .animate-flame-pulse,
+  .animate-podium-float,
+  .animate-cape-flutter,
+  .animate-spotlight-spin,
+  .animate-lobby-cloud,
+  .animate-lobby-durian,
+  .animate-lobby-drop,
+  .animate-lobby-float-up,
+  .animate-lobby-spark,
+  .animate-lobby-bee {
+    animation: none;
+  }
+}

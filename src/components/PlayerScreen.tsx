@@ -1,0 +1,1560 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import confetti from 'canvas-confetti';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Clock,
+  Crown,
+  Lightbulb,
+  Lock,
+  PlusCircle,
+  ShieldAlert,
+  Shirt,
+  Sparkles,
+  Trophy,
+  Zap,
+} from 'lucide-react';
+import { OUTFITS } from '../data/outfits';
+import { AVATARS, DEFAULT_QUESTIONS, MAP_STATIONS } from '../data/questions';
+import { GameSyncClient } from '../services/syncClient';
+import {
+  AvatarId,
+  OutfitId,
+  PlayerAnswerRecord,
+  PlayerState,
+  PowerUpType,
+  QuestionItem,
+  RoomState,
+} from '../types/game';
+import {
+  getOrCreateDeviceIdentity,
+  getTabSessionPlayerId,
+  saveTabSessionPlayerId,
+} from '../utils/antiCheat';
+import {
+  calculateQuestionScore,
+  calculateStreakBonus,
+  formatCompactMs,
+  shuffleOptions,
+  sortLeaderboard,
+} from '../utils/scoring';
+import { soundFx } from '../utils/soundFx';
+import { ChibiAvatar, ChibiBossIcon, FullBodyRunnerChibi } from './ChibiAvatars';
+import { BattleArena, BattleOutcome } from './DurianEnemies';
+import { FirebaseNoticeBanner } from './FirebaseNoticeBanner';
+import { PodiumView } from './PodiumView';
+import { WaitingOrchardScene } from './WaitingOrchardScene';
+import { WinStreakBar } from './WinStreakBar';
+
+interface PlayerScreenProps {
+  initialPin?: string;
+  initialName?: string;
+  initialAvatar?: AvatarId;
+  initialOutfit?: OutfitId;
+  mode: 'player' | 'solo';
+  onNameChange?: (name: string) => void;
+  onBackHome: () => void;
+}
+
+const BOT_PROFILES: Array<{ name: string; avatarId: AvatarId; outfitId: OutfitId; skill: number }> = [
+  { name: 'Minh · Kỹ sư', avatarId: 'agronomist', outfitId: 'field_jacket', skill: 0.85 },
+  { name: 'Lan · Sales', avatarId: 'sales', outfitId: 'executive_vest', skill: 0.82 },
+  { name: 'Huy · Marketing', avatarId: 'marketer', outfitId: 'enfarm_polo', skill: 0.78 },
+  { name: 'Tùng · Nhà vườn', avatarId: 'farmer', outfitId: 'field_jacket', skill: 0.74 },
+  { name: 'Hà · QC', avatarId: 'qc', outfitId: 'agri_armor', skill: 0.88 },
+  { name: 'Trang · CSKH', avatarId: 'cskh', outfitId: 'enfarm_polo', skill: 0.8 },
+];
+
+const POWERUP_LABELS: Record<'fifty_fifty' | 'hint' | 'score_boost', string> = {
+  fifty_fifty: '50 / 50',
+  hint: 'Gợi ý Chuyên gia',
+  score_boost: 'Nhân 1.5 Điểm',
+};
+
+const CrackOverlaySvg: React.FC = () => (
+  <svg
+    viewBox="0 0 240 60"
+    preserveAspectRatio="none"
+    className="pointer-events-none absolute inset-0 w-full h-full opacity-75"
+    aria-hidden="true"
+  >
+    <polyline
+      points="18,0 34,22 26,38 46,60"
+      fill="none"
+      stroke="#4B5563"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+    <polyline
+      points="34,22 58,28 72,18"
+      fill="none"
+      stroke="#4B5563"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+    <polyline
+      points="195,0 182,25 196,42 178,60"
+      fill="none"
+      stroke="#4B5563"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+    <polyline
+      points="182,25 156,31"
+      fill="none"
+      stroke="#4B5563"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const PlayerScreen: React.FC<PlayerScreenProps> = ({
+  initialPin = '',
+  initialName = '',
+  initialAvatar = 'sales',
+  initialOutfit = 'enfarm_polo',
+  mode,
+  onNameChange,
+  onBackHome,
+}) => {
+  const isSolo = mode === 'solo';
+  const syncRef = useRef<GameSyncClient | null>(null);
+
+  const [pinInput, setPinInput] = useState(initialPin);
+  const [nameInput, setNameInput] = useState(() =>
+    initialName.trim() ? initialName.trim() : isSolo ? 'Người chơi thử' : ''
+  );
+
+  useEffect(() => {
+    if (initialPin) {
+      setPinInput(initialPin);
+    }
+  }, [initialPin]);
+
+  useEffect(() => {
+    if (initialName.trim()) {
+      setNameInput(initialName.trim());
+    }
+  }, [initialName]);
+  const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>(initialAvatar);
+  const [selectedOutfit, setSelectedOutfit] = useState<OutfitId>(initialOutfit);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+
+  const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
+  const [room, setRoom] = useState<RoomState | null>(null);
+
+  const [selectedOpts, setSelectedOpts] = useState<string[]>([]);
+  const [timeLeftSec, setTimeLeftSec] = useState<number>(30);
+  const [revealState, setRevealState] = useState<{
+    question: QuestionItem;
+    selectedIds: string[];
+    isCorrect: boolean;
+    record: PlayerAnswerRecord;
+  } | null>(null);
+  const [lastFeedback, setLastFeedback] = useState<{
+    question: QuestionItem;
+    record: PlayerAnswerRecord;
+  } | null>(null);
+  const [cheatBanner, setCheatBanner] = useState<string | null>(null);
+
+  const [eliminatedOptionIds, setEliminatedOptionIds] = useState<string[]>([]);
+  const [showHintBox, setShowHintBox] = useState(false);
+  const [activeScorePowerUp, setActiveScorePowerUp] = useState<'score_boost' | undefined>(
+    undefined
+  );
+  const [bonusToast, setBonusToast] = useState<string | null>(null);
+
+  const questionStartPerfRef = useRef<number>(0);
+  const awayStartRef = useRef<number | null>(null);
+  const cheatTimerRef = useRef<number | null>(null);
+  const soloBotTimerRef = useRef<number | null>(null);
+  const revealTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (isSolo) return;
+    const client = new GameSyncClient();
+    syncRef.current = client;
+
+    const unsubRoom = client.onRoomState((nextRoom) => {
+      setRoom(nextRoom);
+      setJoining(false);
+    });
+
+    const unsubErr = client.onError((err) => {
+      setJoinError(err.message);
+      setJoining(false);
+    });
+
+    return () => {
+      unsubRoom();
+      unsubErr();
+      client.destroy();
+    };
+  }, [isSolo]);
+
+  useEffect(() => {
+    return () => {
+      if (revealTimeoutRef.current) window.clearTimeout(revealTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isSolo || !room || room.phase !== 'playing') return;
+
+    soloBotTimerRef.current = window.setInterval(() => {
+      setRoom((prev) => {
+        if (!prev || prev.phase !== 'playing') return prev;
+        const nextPlayers: Record<string, PlayerState> = { ...prev.players };
+        let changed = false;
+
+        for (const [id, p] of Object.entries(nextPlayers)) {
+          if (!p.isBot || p.status !== 'playing') continue;
+          if (Math.random() < 0.3 && p.currentQuestionIndex < prev.questions.length) {
+            const q = prev.questions[p.currentQuestionIndex];
+            const botSkill = BOT_PROFILES.find((b) => b.name === p.name)?.skill ?? 0.78;
+            const correct = Math.random() < botSkill;
+            const pointsEarned = correct
+              ? q.points
+              : q.type === 'multi' && Math.random() < 0.5
+              ? Math.round(q.points * 0.5)
+              : 0;
+            const timeTakenMs = Math.round(3500 + Math.random() * 14500);
+
+            const nextBotStreak = correct ? (p.streak ?? 0) + 1 : 0;
+            const botStreakBonus = correct ? calculateStreakBonus(nextBotStreak) : 0;
+            const totalBotEarned = pointsEarned + botStreakBonus;
+            const rec: PlayerAnswerRecord = {
+              questionId: q.id,
+              selectedOptionIds: correct ? q.correctOptionIds : [],
+              pointsEarned: totalBotEarned,
+              maxPoints: q.points,
+              timeTakenMs,
+              isCorrect: correct,
+              cheated: false,
+              streakAfter: nextBotStreak,
+              streakBonus: botStreakBonus,
+            };
+
+            const nextIdx = p.currentQuestionIndex + 1;
+            nextPlayers[id] = {
+              ...p,
+              score: p.score + totalBotEarned,
+              totalTimeMs: p.totalTimeMs + timeTakenMs,
+              currentQuestionIndex: nextIdx,
+              status: nextIdx >= prev.questions.length ? 'finished' : 'playing',
+              answers: [...p.answers, rec],
+              streak: nextBotStreak,
+              maxStreak: Math.max(p.maxStreak ?? 0, nextBotStreak),
+            };
+            changed = true;
+          }
+        }
+
+        return changed ? { ...prev, players: nextPlayers } : prev;
+      });
+    }, 1800);
+
+    return () => {
+      if (soloBotTimerRef.current) window.clearInterval(soloBotTimerRef.current);
+    };
+  }, [isSolo, room?.phase]);
+
+  const me: PlayerState | null = useMemo(() => {
+    if (!room || !myPlayerId) return null;
+    return room.players[myPlayerId] || null;
+  }, [room, myPlayerId]);
+
+  const rankedPlayers = useMemo(() => {
+    if (!room) return [];
+    return sortLeaderboard(Object.values(room.players));
+  }, [room]);
+
+  const myRank = useMemo(() => {
+    if (!me) return 0;
+    const idx = rankedPlayers.findIndex((p) => p.id === me.id);
+    return idx >= 0 ? idx + 1 : 0;
+  }, [rankedPlayers, me]);
+
+  const currentQuestion: QuestionItem | null = useMemo(() => {
+    if (!room || !me || room.phase !== 'playing') return null;
+    if (me.status !== 'playing') return null;
+    if (lastFeedback || revealState) return null;
+    return room.questions[me.currentQuestionIndex] || null;
+  }, [room, me, lastFeedback, revealState]);
+
+  const activeQuestionForOptions = revealState?.question || currentQuestion;
+
+  const shuffledOptions = useMemo(() => {
+    if (!activeQuestionForOptions) return [];
+    return shuffleOptions(activeQuestionForOptions.options);
+  }, [activeQuestionForOptions?.id]);
+
+  useEffect(() => {
+    if (!currentQuestion) return;
+    setSelectedOpts([]);
+    setEliminatedOptionIds([]);
+    setShowHintBox(false);
+    setActiveScorePowerUp(undefined);
+    setBonusToast(null);
+    setTimeLeftSec(currentQuestion.timeLimitSec);
+    questionStartPerfRef.current = performance.now();
+  }, [currentQuestion?.id]);
+
+  const handleJoinMultiplayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPin = pinInput.trim();
+    const cleanName = nameInput.trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      setJoinError('Mã PIN phòng phải gồm đúng 6 chữ số.');
+      return;
+    }
+    if (!cleanName) {
+      setJoinError('Vui lòng nhập tên của bạn.');
+      return;
+    }
+    setJoinError(null);
+    setJoining(true);
+    soundFx.playClick();
+
+    const { deviceId, fpHash } = await getOrCreateDeviceIdentity();
+    let playerId = getTabSessionPlayerId(cleanPin);
+    if (!playerId) {
+      playerId = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      saveTabSessionPlayerId(cleanPin, playerId);
+    }
+
+    setMyPlayerId(playerId);
+    await syncRef.current?.joinAsPlayer({
+      pin: cleanPin,
+      playerId,
+      name: cleanName,
+      avatarId: selectedAvatar,
+      outfitId: selectedOutfit,
+      deviceId,
+      fpHash,
+    });
+  };
+
+  const startSoloGame = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = nameInput.trim() || 'Người chơi thử';
+    soundFx.playClick();
+
+    let savedQuestions = DEFAULT_QUESTIONS;
+    try {
+      const raw = localStorage.getItem('enfarm_custom_questions_v4');
+      if (raw) savedQuestions = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+
+    const soloId = 'solo-me';
+    const players: Record<string, PlayerState> = {
+      [soloId]: {
+        id: soloId,
+        name: cleanName,
+        avatarId: selectedAvatar,
+        outfitId: selectedOutfit,
+        deviceId: 'solo-device',
+        fpHash: 'solo-fp',
+        score: 0,
+        totalTimeMs: 0,
+        currentQuestionIndex: 0,
+        status: 'playing',
+        cheatWarnings: 0,
+        joinedAt: Date.now(),
+        lastActiveAt: Date.now(),
+        answers: [],
+        powerUps: { fifty_fifty: 1, hint: 1, score_boost: 1, bonus_points: 0 },
+        bossesDefeated: 0,
+        streak: 0,
+        maxStreak: 0,
+      },
+    };
+
+    BOT_PROFILES.forEach((bot, idx) => {
+      const id = `bot-${idx}`;
+      players[id] = {
+        id,
+        name: bot.name,
+        avatarId: bot.avatarId,
+        outfitId: bot.outfitId,
+        deviceId: `bot-dev-${idx}`,
+        fpHash: `bot-fp-${idx}`,
+        score: 0,
+        totalTimeMs: 0,
+        currentQuestionIndex: 0,
+        status: 'playing',
+        cheatWarnings: 0,
+        joinedAt: Date.now() + idx + 1,
+        lastActiveAt: Date.now(),
+        answers: [],
+        powerUps: { fifty_fifty: 1, hint: 1, score_boost: 1, bonus_points: 0 },
+        bossesDefeated: 0,
+        streak: 0,
+        maxStreak: 0,
+        isBot: true,
+      };
+    });
+
+    setMyPlayerId(soloId);
+    setRoom({
+      pin: 'SOLO00',
+      phase: 'playing',
+      createdAt: Date.now(),
+      startedAt: Date.now(),
+      questions: savedQuestions,
+      players,
+      cheatLogs: [],
+    });
+  };
+
+  const handleUsePowerUp = (type: PowerUpType) => {
+    if (!room || !me || !currentQuestion) return;
+    const charges = me.powerUps?.[type] ?? 0;
+    if (charges <= 0) return;
+
+    if (type === 'fifty_fifty') {
+      if (eliminatedOptionIds.length > 0) return;
+      const wrongOpts = shuffledOptions.filter(
+        (o) => !currentQuestion.correctOptionIds.includes(o.id)
+      );
+      const countToRemove = currentQuestion.type === 'multi' ? 1 : Math.min(2, wrongOpts.length);
+      const removed = wrongOpts.slice(0, countToRemove).map((o) => o.id);
+      if (removed.length === 0) return;
+      setEliminatedOptionIds(removed);
+      setSelectedOpts((prev) => prev.filter((id) => !removed.includes(id)));
+    } else if (type === 'hint') {
+      if (showHintBox) return;
+      setShowHintBox(true);
+    } else if (type === 'score_boost') {
+      if (activeScorePowerUp) return;
+      setActiveScorePowerUp('score_boost');
+    } else if (type === 'bonus_points') {
+      setBonusToast('+100 điểm thưởng đã được cộng vào điểm của bạn!');
+      soundFx.playCorrect(false);
+    }
+
+    if (type !== 'bonus_points') {
+      soundFx.playClick();
+    }
+
+    if (isSolo) {
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const cur = prev.players[me.id];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          players: {
+            ...prev.players,
+            [me.id]: {
+              ...cur,
+              score: type === 'bonus_points' ? cur.score + 100 : cur.score,
+              powerUps: {
+                ...cur.powerUps,
+                [type]: Math.max(0, (cur.powerUps[type] ?? 0) - 1),
+              },
+            },
+          },
+        };
+      });
+    } else {
+      syncRef.current?.usePowerUp({
+        pin: room.pin,
+        playerId: me.id,
+        powerUp: type,
+      });
+    }
+  };
+
+  const fireOptionConfetti = (buttonEl?: HTMLElement | null) => {
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    let originX = 0.5;
+    let originY = 0.65;
+    if (buttonEl) {
+      const rect = buttonEl.getBoundingClientRect();
+      originX = (rect.left + rect.width / 2) / window.innerWidth;
+      originY = (rect.top + rect.height / 2) / window.innerHeight;
+    }
+
+    confetti({
+      particleCount: 42,
+      spread: 65,
+      startVelocity: 28,
+      ticks: 90,
+      origin: { x: originX, y: originY },
+      colors: ['#22C55E', '#4ADE80', '#FDE047', '#38BDF8', '#FFFFFF'],
+    });
+  };
+
+  const submitAnswer = useCallback(
+    (optionIds: string[], forcedCheated = false, triggerEl?: HTMLElement | null) => {
+      if (!room || !me || !currentQuestion || revealState) return;
+      const elapsedMs = Math.max(
+        100,
+        Math.round(performance.now() - questionStartPerfRef.current)
+      );
+      const base = forcedCheated
+        ? { pointsEarned: 0, isCorrect: false }
+        : calculateQuestionScore(currentQuestion, optionIds);
+
+      let finalPoints = base.pointsEarned;
+      if (!forcedCheated && finalPoints > 0 && activeScorePowerUp === 'score_boost') {
+        finalPoints = Math.round(finalPoints * 1.5);
+      }
+
+      const prevStreak = me.streak ?? 0;
+      const nextStreak = !forcedCheated && base.isCorrect ? prevStreak + 1 : 0;
+      const streakBonus = !forcedCheated && base.isCorrect ? calculateStreakBonus(nextStreak) : 0;
+      finalPoints += streakBonus;
+
+      const bossDefeated =
+        currentQuestion.type === 'boss' && base.isCorrect && !forcedCheated;
+
+      let bossRandomReward: 'fifty_fifty' | 'hint' | 'score_boost' | undefined;
+      if (bossDefeated) {
+        const pool: Array<'fifty_fifty' | 'hint' | 'score_boost'> = [
+          'fifty_fifty',
+          'hint',
+          'score_boost',
+        ];
+        bossRandomReward = pool[Math.floor(Math.random() * pool.length)];
+      }
+
+      if (!forcedCheated) {
+        if (finalPoints > 0) {
+          soundFx.playCorrect(currentQuestion.type === 'boss');
+          fireOptionConfetti(triggerEl);
+        } else {
+          soundFx.playWrong();
+        }
+      }
+
+      const record: PlayerAnswerRecord = {
+        questionId: currentQuestion.id,
+        selectedOptionIds: optionIds,
+        pointsEarned: finalPoints,
+        maxPoints: currentQuestion.points,
+        timeTakenMs: elapsedMs,
+        isCorrect: base.isCorrect,
+        cheated: forcedCheated,
+        usedPowerUp: activeScorePowerUp,
+        bossDefeated,
+        bossRandomReward,
+        streakAfter: nextStreak,
+        streakBonus,
+      };
+
+      const isGoodOutcome = !forcedCheated && finalPoints > 0;
+
+      // Record immediately on server / local room
+      if (isSolo) {
+        setRoom((prev) => {
+          if (!prev) return prev;
+          const cur = prev.players[me.id];
+          if (!cur) return prev;
+          const nextIdx = cur.currentQuestionIndex + 1;
+          const nextPowerUps = { ...cur.powerUps };
+          if (bossDefeated && bossRandomReward) {
+            nextPowerUps.bonus_points += 1;
+            nextPowerUps[bossRandomReward] += 1;
+          }
+          return {
+            ...prev,
+            players: {
+              ...prev.players,
+              [me.id]: {
+                ...cur,
+                score: cur.score + finalPoints,
+                totalTimeMs: cur.totalTimeMs + elapsedMs,
+                currentQuestionIndex: nextIdx,
+                status: nextIdx >= prev.questions.length ? 'finished' : 'playing',
+                answers: [...cur.answers, record],
+                bossesDefeated: cur.bossesDefeated + (bossDefeated ? 1 : 0),
+                powerUps: nextPowerUps,
+                streak: nextStreak,
+                maxStreak: Math.max(cur.maxStreak ?? 0, nextStreak),
+              },
+            },
+          };
+        });
+      } else {
+        syncRef.current?.submitAnswer({
+          pin: room.pin,
+          playerId: me.id,
+          questionId: currentQuestion.id,
+          selectedOptionIds: optionIds,
+          timeTakenMs: elapsedMs,
+          cheated: forcedCheated,
+          usedPowerUp: activeScorePowerUp,
+        });
+      }
+
+      if (forcedCheated) {
+        setLastFeedback({ question: currentQuestion, record });
+      } else {
+        // 1.45s dramatic action reveal before explanation card
+        setRevealState({
+          question: currentQuestion,
+          selectedIds: optionIds,
+          isCorrect: isGoodOutcome,
+          record,
+        });
+        revealTimeoutRef.current = window.setTimeout(() => {
+          setRevealState(null);
+          setLastFeedback({ question: currentQuestion, record });
+        }, 1450);
+      }
+    },
+    [room, me, currentQuestion, isSolo, activeScorePowerUp, revealState]
+  );
+
+  // Countdown tick
+  useEffect(() => {
+    if (!currentQuestion || revealState) return;
+    const interval = window.setInterval(() => {
+      setTimeLeftSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          submitAnswer([], false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [currentQuestion?.id, revealState, submitAnswer]);
+
+  // Strict Anti-Cheat
+  useEffect(() => {
+    if (!room || !me || !currentQuestion || me.status !== 'playing' || revealState) return;
+
+    const triggerCheatPenalty = (durationMs: number) => {
+      if (awayStartRef.current === null) return;
+      awayStartRef.current = null;
+      if (cheatTimerRef.current) {
+        window.clearTimeout(cheatTimerRef.current);
+        cheatTimerRef.current = null;
+      }
+
+      soundFx.playWarning();
+      const nextWarnCount = me.cheatWarnings + 1;
+
+      if (nextWarnCount > 2) {
+        setCheatBanner(
+          'Bạn đã rời màn hình quá 2 lần! Hệ thống đã khóa quyền thi đấu của bạn.'
+        );
+      } else {
+        setCheatBanner(
+          `Cảnh báo gian lận (${nextWarnCount}/2): Bạn đã rời màn hình ${(
+            durationMs / 1000
+          ).toFixed(1)}s. Câu này bị tính 0 điểm! Vi phạm quá 2 lần sẽ bị loại.`
+        );
+      }
+
+      const record: PlayerAnswerRecord = {
+        questionId: currentQuestion.id,
+        selectedOptionIds: [],
+        pointsEarned: 0,
+        maxPoints: currentQuestion.points,
+        timeTakenMs: currentQuestion.timeLimitSec * 1000,
+        isCorrect: false,
+        cheated: true,
+      };
+      setLastFeedback({ question: currentQuestion, record });
+
+      if (isSolo) {
+        setRoom((prev) => {
+          if (!prev) return prev;
+          const cur = prev.players[me.id];
+          if (!cur) return prev;
+          const warns = cur.cheatWarnings + 1;
+          const isDisq = warns > 2;
+          const nextIdx = cur.currentQuestionIndex + 1;
+          return {
+            ...prev,
+            players: {
+              ...prev.players,
+              [me.id]: {
+                ...cur,
+                cheatWarnings: warns,
+                streak: 0,
+                totalTimeMs: cur.totalTimeMs + currentQuestion.timeLimitSec * 1000,
+                currentQuestionIndex: nextIdx,
+                status: isDisq
+                  ? 'disqualified'
+                  : nextIdx >= prev.questions.length
+                  ? 'finished'
+                  : 'playing',
+                disqualifyReason: isDisq
+                  ? `Rời màn hình quá 2 lần (lần thứ ${warns}) khi đang trả lời câu hỏi.`
+                  : undefined,
+                answers: [...cur.answers, record],
+              },
+            },
+          };
+        });
+      } else {
+        syncRef.current?.reportCheatEvent({
+          pin: room.pin,
+          playerId: me.id,
+          questionId: currentQuestion.id,
+          durationMs,
+        });
+      }
+    };
+
+    const handleLeave = () => {
+      if (awayStartRef.current !== null) return;
+      awayStartRef.current = Date.now();
+      cheatTimerRef.current = window.setTimeout(() => {
+        if (awayStartRef.current !== null) {
+          triggerCheatPenalty(Date.now() - awayStartRef.current);
+        }
+      }, 3050);
+    };
+
+    const handleReturn = () => {
+      if (awayStartRef.current === null) return;
+      const elapsed = Date.now() - awayStartRef.current;
+      if (elapsed >= 3000) {
+        triggerCheatPenalty(elapsed);
+      } else {
+        awayStartRef.current = null;
+        if (cheatTimerRef.current) {
+          window.clearTimeout(cheatTimerRef.current);
+          cheatTimerRef.current = null;
+        }
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) handleLeave();
+      else handleReturn();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', handleLeave);
+    window.addEventListener('focus', handleReturn);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', handleLeave);
+      window.removeEventListener('focus', handleReturn);
+      if (cheatTimerRef.current) {
+        window.clearTimeout(cheatTimerRef.current);
+        cheatTimerRef.current = null;
+      }
+      awayStartRef.current = null;
+    };
+  }, [room?.pin, me?.id, me?.status, me?.cheatWarnings, currentQuestion?.id, revealState, isSolo]);
+
+  // =========================================================================
+  // RENDER 1: DISQUALIFIED HARD LOCK
+  // =========================================================================
+  if (me && me.status === 'disqualified') {
+    return (
+      <div className="min-h-dvh bg-[#FEF2F2] flex items-center justify-center p-5">
+        <div className="max-w-md w-full bg-white border-2 border-red-500 rounded-2xl p-6 text-center space-y-4 shadow-lg">
+          <div className="w-16 h-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+            <Lock className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-extrabold text-red-700">
+            Tài khoản bị khóa khỏi phòng thi
+          </h1>
+          <p className="text-sm text-red-900 bg-red-50 border border-red-200 rounded-xl p-4 leading-relaxed">
+            {me.disqualifyReason ||
+              'Hệ thống chống gian lận đã phát hiện vi phạm quy chế phòng thi.'}
+          </p>
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="w-full py-3 rounded-xl bg-red-600 text-white font-semibold text-sm hover:bg-red-700 cursor-pointer"
+          >
+            Quay về màn hình chính
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER 2: JOIN / SETUP FORM (Mobile Keyboard Safe)
+  // =========================================================================
+  if (!room || !me) {
+    return (
+      <div className="min-h-dvh bg-enfarm-pattern flex flex-col">
+        <header className="bg-white border-b border-[#DCE7D2] px-4 py-3 flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="inline-flex items-center gap-1.5 text-sm font-bold text-[#306B1B] hover:text-[#166534] cursor-pointer min-h-[40px]"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Trang chủ
+          </button>
+          <span className="font-display font-extrabold text-base text-[#166534]">
+            {isSolo ? 'Chế độ Chơi Thử' : 'Tham gia Phòng Thi'}
+          </span>
+          <div className="w-16" />
+        </header>
+
+        {!isSolo && <FirebaseNoticeBanner />}
+
+        <main className="flex-1 flex items-start sm:items-center justify-center p-4 pb-24 sm:pb-6">
+          <form
+            onSubmit={isSolo ? startSoloGame : handleJoinMultiplayer}
+            className="w-full max-w-xl bg-white border border-[#BBF7D0] rounded-3xl p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-md"
+          >
+            {/* Full-body 3D Chibi Preview + Outfit Switcher */}
+            <div className="flex items-center gap-3 sm:gap-4 bg-gradient-to-r from-[#ECFDF5] to-[#F0FDF4] border border-[#BBF7D0] rounded-2xl p-3.5 sm:p-4">
+              <FullBodyRunnerChibi
+                avatarId={selectedAvatar}
+                outfitId={selectedOutfit}
+                size={84}
+              />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="text-sm sm:text-base font-extrabold text-[#142912] truncate">
+                  {nameInput.trim() || AVATARS.find((a) => a.id === selectedAvatar)?.name}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {OUTFITS.map((o) => {
+                    const active = selectedOutfit === o.id;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setSelectedOutfit(o.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-gradient-to-r from-[#166534] to-[#22C55E] text-white border-[#16A34A]'
+                            : 'bg-white text-[#166534] border-[#BBF7D0] hover:border-[#22C55E]'
+                        }`}
+                      >
+                        {o.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {joinError && (
+              <div className="bg-red-50 border border-red-300 rounded-xl p-3 text-xs text-red-800 font-bold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{joinError}</span>
+              </div>
+            )}
+
+            <div className={`grid gap-3 ${isSolo ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              {!isSolo && (
+                <div>
+                  <label className="block text-xs font-extrabold text-[#142912] mb-1">
+                    Mã PIN (6 số)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="482910"
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+                    onFocus={(e) => {
+                      const el = e.currentTarget;
+                      window.setTimeout(() => {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }, 150);
+                    }}
+                    className="w-full h-12 border border-[#86EFAC] rounded-xl px-4 font-mono text-xl font-bold tracking-[0.2em] text-center text-[#166534] bg-[#F4FBF2] focus:outline-none focus:border-[#16A34A]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-extrabold text-[#142912] mb-1">
+                  Tên hiển thị
+                </label>
+                <input
+                  type="text"
+                  maxLength={28}
+                  placeholder="Ví dụ: Minh - Sales"
+                  value={nameInput}
+                  autoFocus={!isSolo && Boolean(initialPin) && !initialName.trim()}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setNameInput(nextVal);
+                    if (nextVal !== 'Người chơi thử') {
+                      onNameChange?.(nextVal);
+                    }
+                  }}
+                  onFocus={(e) => {
+                    const el = e.currentTarget;
+                    window.setTimeout(() => {
+                      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 150);
+                  }}
+                  className="w-full h-12 border border-[#86EFAC] rounded-xl px-4 text-base sm:text-sm font-bold text-[#142912] bg-[#F4FBF2] focus:outline-none focus:border-[#16A34A]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {AVATARS.map((av) => {
+                const active = selectedAvatar === av.id;
+                return (
+                  <button
+                    key={av.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setSelectedAvatar(av.id);
+                    }}
+                    className={`p-2.5 rounded-2xl border text-center flex flex-col items-center gap-1 cursor-pointer transition-all min-h-[96px] ${
+                      active
+                        ? 'bg-[#DCFCE7] border-[#16A34A] ring-2 ring-[#22C55E]/35'
+                        : 'bg-[#F9FBF7] border-[#DCFCE7] hover:border-[#22C55E]'
+                    }`}
+                  >
+                    <ChibiAvatar
+                      avatarId={av.id}
+                      outfitId={selectedOutfit}
+                      size={50}
+                    />
+                    <div className="text-xs font-extrabold text-[#142912] leading-tight">
+                      {av.name}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="sticky bottom-2 z-20 sm:static pt-1 bg-white/90 sm:bg-transparent backdrop-blur-xs rounded-2xl">
+              <button
+                type="submit"
+                disabled={joining}
+                className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#166534] via-[#22C55E] to-[#10B981] text-white font-display font-extrabold text-base hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-lg sm:shadow-md"
+              >
+                {joining
+                  ? 'Đang vào phòng...'
+                  : isSolo
+                  ? 'Bắt đầu Chơi Thử ngay'
+                  : 'Vào phòng chơi'}
+              </button>
+            </div>
+          </form>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER 3: WAITING LOBBY
+  // =========================================================================
+  if (room.phase === 'lobby') {
+    const roleLabel = AVATARS.find((a) => a.id === me.avatarId)?.name || 'Thành viên enfarm';
+    return (
+      <div className="min-h-dvh bg-enfarm-pattern flex flex-col items-center justify-center p-4 sm:p-5 text-center">
+        <div className="max-w-lg w-full bg-white border border-[#BBF7D0] rounded-3xl p-5 sm:p-6 space-y-4 shadow-md">
+          <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-[#16A34A] tabular-nums">
+            <span>Phòng {room.pin}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-sans">{roleLabel}</span>
+          </div>
+
+          <WaitingOrchardScene avatarId={me.avatarId} outfitId={me.outfitId} />
+
+          <div className="pt-1">
+            <h1 className="font-display text-2xl font-extrabold text-[#142912]">
+              Xin chào, {me.name}!
+            </h1>
+            <p className="text-xs font-bold text-[#4B5E44] mt-1">
+              Đang chờ Host bấm Bắt đầu cuộc đua...
+            </p>
+          </div>
+
+          <div className="bg-[#F4FBF2] border border-[#BBF7D0] rounded-2xl p-3 space-y-2">
+            <div className="text-xs font-extrabold text-[#166534] flex items-center justify-center gap-1.5">
+              <Shirt className="w-3.5 h-3.5" />
+              <span>Đổi trang phục nhanh</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {OUTFITS.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    syncRef.current?.changeOutfit({
+                      pin: room.pin,
+                      playerId: me.id,
+                      outfitId: o.id,
+                    });
+                  }}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                    me.outfitId === o.id
+                      ? 'bg-gradient-to-r from-[#166534] to-[#22C55E] text-white border-[#16A34A]'
+                      : 'bg-white text-[#166534] border-[#BBF7D0] hover:border-[#22C55E]'
+                  }`}
+                >
+                  {o.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER 4: FINISHED / PODIUM
+  // =========================================================================
+  if (room.phase === 'finished' || me.status === 'finished') {
+    return (
+      <div className="min-h-dvh bg-enfarm-pattern flex flex-col">
+        <header className="bg-white border-b border-[#BBF7D0] px-4 py-3 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="inline-flex items-center gap-1.5 text-sm font-bold text-[#166534] hover:text-[#142912] cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Trang chủ
+          </button>
+          <span className="font-display font-extrabold text-[#166534]">
+            Kết quả Hành Trình
+          </span>
+          <span className="font-mono text-xs font-bold text-[#166534] tabular-nums">
+            {me.score} đ
+          </span>
+        </header>
+
+        <main className="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 space-y-6">
+          <div className="bg-white border border-[#BBF7D0] rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <ChibiAvatar avatarId={me.avatarId} outfitId={me.outfitId} size={64} />
+              <div>
+                <div className="text-xs font-bold text-[#16A34A]">
+                  Diệt {me.bossesDefeated} Boss
+                </div>
+                <h2 className="text-xl font-extrabold text-[#142912]">{me.name}</h2>
+                <div className="text-xs font-mono text-[#166534] tabular-nums">
+                  {me.score} điểm · {formatCompactMs(me.totalTimeMs)}
+                </div>
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs text-[#4B5E44]">Thứ hạng</div>
+              <div className="font-display text-3xl font-extrabold text-[#D97706] tabular-nums">
+                #{myRank} / {rankedPlayers.length}
+              </div>
+            </div>
+          </div>
+
+          <PodiumView
+            players={Object.values(room.players)}
+            totalQuestions={room.questions.length}
+            isSolo={isSolo}
+            onPlayAgain={
+              isSolo
+                ? () => {
+                    setLastFeedback(null);
+                    setRevealState(null);
+                    setCheatBanner(null);
+                    setRoom(null);
+                    setMyPlayerId(null);
+                  }
+                : undefined
+            }
+          />
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER 5: ACTIVE QUIZ GAMEPLAY + ACTION MOTION ARENA + DRAMATIC REVEALS
+  // =========================================================================
+  const activeQ =
+    revealState?.question ||
+    currentQuestion ||
+    lastFeedback?.question ||
+    room.questions[0];
+
+  const station = MAP_STATIONS[activeQ.mapIndex] || MAP_STATIONS[0];
+  const displayQuestionIdx = revealState
+    ? Math.max(0, me.currentQuestionIndex - 1)
+    : lastFeedback
+    ? Math.max(0, me.currentQuestionIndex - 1)
+    : me.currentQuestionIndex;
+  const qNumber = Math.min(room.questions.length, displayQuestionIdx + 1);
+  const isBossQuestion = activeQ.type === 'boss';
+
+  const battleOutcome: BattleOutcome = revealState
+    ? revealState.isCorrect
+      ? 'correct'
+      : 'wrong'
+    : lastFeedback
+    ? lastFeedback.record.pointsEarned > 0
+      ? 'correct'
+      : 'wrong'
+    : 'idle';
+
+  const toggleMultiOption = (optId: string) => {
+    soundFx.playClick();
+    setSelectedOpts((prev) =>
+      prev.includes(optId) ? prev.filter((id) => id !== optId) : [...prev, optId]
+    );
+  };
+
+  const powerUps = me.powerUps ?? {
+    fifty_fifty: 1,
+    hint: 1,
+    score_boost: 1,
+    bonus_points: 0,
+  };
+
+  const screenAnimClass = revealState?.isCorrect
+    ? 'animate-correct-shake'
+    : !lastFeedback && isBossQuestion
+    ? 'animate-boss-shake'
+    : '';
+
+  return (
+    <div
+      key={
+        revealState
+          ? `reveal-${revealState.question.id}`
+          : currentQuestion
+          ? `arena-${currentQuestion.id}`
+          : 'feedback'
+      }
+      className={`min-h-dvh flex flex-col ${screenAnimClass} ${
+        !lastFeedback && isBossQuestion
+          ? 'bg-gradient-to-b from-[#FEF2F2] via-[#FFFBEB] to-[#F4FBF2]'
+          : 'bg-enfarm-pattern'
+      }`}
+    >
+      {/* Compact Sticky Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#BBF7D0] px-4 py-2.5">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <ChibiAvatar avatarId={me.avatarId} outfitId={me.outfitId} size={34} />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-[#142912] truncate">
+                Map {station.index + 1}: {station.name}
+              </div>
+              <div className="text-[11px] font-mono font-bold text-[#166534] tabular-nums">
+                Câu {qNumber}/{room.questions.length} · {me.score} đ · Hạng #{myRank}
+              </div>
+            </div>
+          </div>
+
+          {!lastFeedback && !revealState && currentQuestion && (
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-sm font-extrabold tabular-nums shrink-0 ${
+                timeLeftSec <= 8
+                  ? 'bg-red-100 text-red-700'
+                  : isBossQuestion
+                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                  : 'bg-gradient-to-r from-[#166534] to-[#22C55E] text-white'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              <span>{timeLeftSec}s</span>
+            </div>
+          )}
+        </div>
+
+        {!lastFeedback && !revealState && currentQuestion && (
+          <div className="max-w-2xl mx-auto mt-2 h-1.5 bg-[#DCFCE7] rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-all duration-500 ${
+                timeLeftSec <= 8
+                  ? 'bg-red-500'
+                  : isBossQuestion
+                  ? 'bg-gradient-to-r from-[#EF4444] to-[#F59E0B]'
+                  : 'bg-gradient-to-r from-[#166534] to-[#22C55E]'
+              }`}
+              style={{
+                width: `${Math.max(
+                  0,
+                  (timeLeftSec / Math.max(currentQuestion.timeLimitSec, timeLeftSec)) * 100
+                )}%`,
+              }}
+            />
+          </div>
+        )}
+      </header>
+
+      <main className="flex-1 max-w-2xl w-full mx-auto p-4 space-y-3.5">
+        {/* Motion Action 1-6 Runner Arena (Always visible during Question, Reveal, and Feedback!) */}
+        <BattleArena
+          questionIndex={displayQuestionIdx}
+          totalQuestions={room.questions.length}
+          questionType={activeQ.type}
+          avatarId={me.avatarId}
+          outfitId={me.outfitId}
+          playerName={me.name}
+          battleOutcome={battleOutcome}
+        />
+
+        {/* Animated Win Streak Bar */}
+        <WinStreakBar
+          streak={me.streak ?? 0}
+          maxStreak={me.maxStreak ?? 0}
+          lastBonusEarned={
+            revealState?.record.streakBonus || lastFeedback?.record.streakBonus || 0
+          }
+        />
+
+        {cheatBanner && (
+          <div className="bg-red-50 border border-red-300 rounded-xl p-3.5 text-xs text-red-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div className="flex-1 font-bold leading-relaxed">{cheatBanner}</div>
+          </div>
+        )}
+
+        {/* ================= POST-REVEAL EXPLANATION VIEW ================= */}
+        {lastFeedback ? (
+          <div
+            className={`rounded-3xl p-5 space-y-4 shadow-md border ${
+              lastFeedback.record.bossDefeated
+                ? 'bg-gradient-to-b from-[#FFFBEB] to-white border-2 border-[#F59E0B]'
+                : 'bg-white border-[#BBF7D0]'
+            }`}
+          >
+            {lastFeedback.record.bossDefeated && (
+              <div className="bg-[#FEF3C7] border border-[#F59E0B] rounded-2xl p-3.5 flex items-center gap-3">
+                <ChibiBossIcon size={48} />
+                <div className="space-y-0.5">
+                  <div className="text-sm font-extrabold text-[#B45309]">
+                    TIÊU DIỆT BOSS THÀNH CÔNG!
+                  </div>
+                  <div className="text-xs font-bold text-[#78350F]">
+                    Nhận thưởng: <strong>+1 lượt [+100 Điểm]</strong> & Random{' '}
+                    <strong>
+                      +1 [{lastFeedback.record.bossRandomReward ? POWERUP_LABELS[lastFeedback.record.bossRandomReward] : 'Chức năng'}]
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                className={`inline-flex items-center gap-2 text-lg font-extrabold ${
+                  lastFeedback.record.cheated
+                    ? 'text-red-600'
+                    : lastFeedback.record.pointsEarned > 0
+                    ? 'text-[#16A34A]'
+                    : 'text-slate-600'
+                }`}
+              >
+                <Trophy className="w-5 h-5" />
+                <span>
+                  {lastFeedback.record.cheated
+                    ? '0 điểm (Vi phạm rời màn hình)'
+                    : lastFeedback.record.pointsEarned > 0
+                    ? `+${lastFeedback.record.pointsEarned} điểm!`
+                    : '0 điểm — Chưa chính xác'}
+                </span>
+                {(lastFeedback.record.streakBonus ?? 0) > 0 && (
+                  <span className="text-xs font-mono font-extrabold px-2 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]">
+                    +{lastFeedback.record.streakBonus}đ Win Streak x{lastFeedback.record.streakAfter}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono text-xs font-bold text-[#4B5E44] tabular-nums">
+                {lastFeedback.record.timeTakenMs.toLocaleString('vi-VN')} ms
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-[#F4FBF2] border border-[#BBF7D0] rounded-2xl p-3.5 text-center">
+              <div>
+                <div className="text-[11px] font-bold text-[#4B5E44]">Tổng điểm</div>
+                <div className="font-mono text-2xl font-extrabold text-[#166534] tabular-nums">
+                  {me.score}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-[#4B5E44]">Thứ hạng</div>
+                <div className="font-mono text-2xl font-extrabold text-[#D97706] tabular-nums">
+                  #{myRank}/{rankedPlayers.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-br from-[#ECFDF5] to-[#F0FDF4] border border-[#86EFAC] rounded-2xl p-4 space-y-1.5">
+              <div className="text-xs font-extrabold text-[#166534] flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4" />
+                Đúc kết thực chiến enfarm
+              </div>
+              <p className="text-sm font-semibold text-[#142912] leading-relaxed">
+                {lastFeedback.question.explanation}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setCheatBanner(null);
+                setLastFeedback(null);
+              }}
+              className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#166534] via-[#22C55E] to-[#10B981] text-white font-display font-extrabold text-base hover:brightness-105 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+            >
+              <span>
+                {me.currentQuestionIndex >= room.questions.length
+                  ? 'Xem kết quả chung cuộc'
+                  : 'Tiếp tục trạm kế tiếp'}
+              </span>
+              <ArrowRight className="w-5 h-5" />
+            </button>
+          </div>
+        ) : activeQuestionForOptions ? (
+          /* ================= ACTIVE QUESTION + POWER-UPS + REVEAL ================= */
+          <div className="space-y-3">
+            {/* Highlighted Power-Up Buttons with Big Titles & Short Explanations */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                disabled={
+                  Boolean(revealState) ||
+                  powerUps.fifty_fifty <= 0 ||
+                  eliminatedOptionIds.length > 0
+                }
+                onClick={() => handleUsePowerUp('fifty_fifty')}
+                className="p-3 rounded-2xl border-2 border-[#38BDF8] bg-gradient-to-br from-[#F0F9FF] to-[#E0F2FE] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-[#0284C7] shrink-0" />
+                    <span className="font-display text-sm font-extrabold text-[#0C4A6E]">
+                      50 / 50
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs font-extrabold text-[#0284C7] tabular-nums">
+                    x{powerUps.fifty_fifty}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-[#0369A1] mt-0.5 leading-tight">
+                  Loại đáp án sai
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(revealState) || powerUps.hint <= 0 || showHintBox}
+                onClick={() => handleUsePowerUp('hint')}
+                className="p-3 rounded-2xl border-2 border-[#FBBF24] bg-gradient-to-br from-[#FFFBEB] to-[#FEF3C7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <Lightbulb className="w-4 h-4 text-[#D97706] shrink-0" />
+                    <span className="font-display text-sm font-extrabold text-[#78350F]">
+                      Gợi ý
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs font-extrabold text-[#B45309] tabular-nums">
+                    x{powerUps.hint}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                  Mở mẹo chuyên gia
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  Boolean(revealState) ||
+                  powerUps.score_boost <= 0 ||
+                  Boolean(activeScorePowerUp)
+                }
+                onClick={() => handleUsePowerUp('score_boost')}
+                className="p-3 rounded-2xl border-2 border-[#22C55E] bg-gradient-to-br from-[#ECFDF5] to-[#DCFCE7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <Crown className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <span className="font-display text-sm font-extrabold text-[#14532D]">
+                      Nhân 1.5đ
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs font-extrabold text-[#16A34A] tabular-nums">
+                    x{powerUps.score_boost}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-[#15803D] mt-0.5 leading-tight">
+                  Tăng 50% điểm câu
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(revealState) || powerUps.bonus_points <= 0}
+                onClick={() => handleUsePowerUp('bonus_points')}
+                className={`p-3 rounded-2xl border-2 text-left shadow-sm transition-transform active:scale-[0.98] ${
+                  powerUps.bonus_points > 0
+                    ? 'border-[#F59E0B] bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] cursor-pointer'
+                    : 'border-dashed border-[#CBD5E1] bg-white/80 opacity-60 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <PlusCircle className="w-4 h-4 text-[#B45309] shrink-0" />
+                    <span className="font-display text-sm font-extrabold text-[#78350F]">
+                      +100 Điểm
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs font-extrabold text-[#B45309] tabular-nums">
+                    {powerUps.bonus_points > 0 ? `x${powerUps.bonus_points}` : 'Boss'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                  Thưởng diệt Boss
+                </div>
+              </button>
+            </div>
+
+            {(activeScorePowerUp || bonusToast) && (
+              <div className="bg-[#DCFCE7] border border-[#22C55E] rounded-xl py-1.5 px-3 text-xs font-extrabold text-[#166534] text-center">
+                {bonusToast || 'Đã kích hoạt: Nhân 1.5 điểm cho câu này!'}
+              </div>
+            )}
+
+            {/* Question Card */}
+            <div
+              className={`rounded-3xl p-5 space-y-4 shadow-md ${
+                activeQuestionForOptions.type === 'boss'
+                  ? 'bg-gradient-to-b from-[#FFFBEB] to-white boss-fire-frame'
+                  : 'bg-white border border-[#BBF7D0]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+                {activeQuestionForOptions.type === 'boss' ? (
+                  <span className="inline-flex items-center gap-1 text-[#B45309]">
+                    <Crown className="w-4 h-4" />
+                    BOSS · {activeQuestionForOptions.points} điểm
+                  </span>
+                ) : activeQuestionForOptions.type === 'multi' ? (
+                  <span className="text-[#16A34A]">
+                    CHỌN NHIỀU ĐÁP ÁN · {activeQuestionForOptions.points} điểm
+                  </span>
+                ) : (
+                  <span className="text-[#166534]">
+                    1 ĐÁP ÁN ĐÚNG · {activeQuestionForOptions.points} điểm
+                  </span>
+                )}
+              </div>
+
+              {showHintBox && (
+                <div className="bg-[#FEF3C7] border border-[#F59E0B] rounded-2xl p-3 text-xs text-[#78350F] flex items-start gap-2">
+                  <Lightbulb className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Gợi ý:</strong>{' '}
+                    {activeQuestionForOptions.hint ||
+                      'Tập trung vào giá trị thực tế cho nhà vườn và sự phối hợp đồng bộ enfarm.'}
+                  </div>
+                </div>
+              )}
+
+              <h2 className="text-base md:text-lg font-extrabold text-[#142912] leading-snug">
+                {activeQuestionForOptions.prompt}
+              </h2>
+
+              <div className="space-y-2.5">
+                {shuffledOptions.map((opt, idx) => {
+                  const letter = String.fromCharCode(65 + idx);
+                  const isSelected = selectedOpts.includes(opt.id);
+                  const isEliminated = eliminatedOptionIds.includes(opt.id);
+
+                  const isRevealing = Boolean(revealState);
+                  const wasPickedInReveal = revealState?.selectedIds.includes(opt.id);
+                  const isTrueCorrect = activeQuestionForOptions.correctOptionIds.includes(opt.id);
+
+                  const showCorrectPop = isRevealing && isTrueCorrect && (revealState?.isCorrect || wasPickedInReveal);
+                  const showWrongCrack = isRevealing && wasPickedInReveal && !isTrueCorrect;
+
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isEliminated || isRevealing}
+                      onClick={(e) => {
+                        if (isEliminated || isRevealing) return;
+                        if (activeQuestionForOptions.type === 'multi') {
+                          toggleMultiOption(opt.id);
+                        } else {
+                          submitAnswer([opt.id], false, e.currentTarget);
+                        }
+                      }}
+                      className={`relative overflow-hidden w-full min-h-[56px] p-3.5 rounded-2xl border-2 text-left flex items-center gap-3 transition-all ${
+                        showCorrectPop
+                          ? 'bg-gradient-to-r from-[#16A34A] to-[#22C55E] border-[#15803D] text-white shadow-lg animate-correct-pop'
+                          : showWrongCrack
+                          ? 'animate-wrong-crack cursor-default'
+                          : isRevealing && isTrueCorrect
+                          ? 'bg-[#DCFCE7] border-[#22C55E] text-[#14532D]'
+                          : isEliminated
+                          ? 'bg-slate-100 border-slate-200 opacity-35 line-through cursor-not-allowed'
+                          : isSelected
+                          ? 'bg-[#DCFCE7] border-[#16A34A] ring-2 ring-[#22C55E]/30 cursor-pointer'
+                          : 'bg-[#F8FDF7] border-[#D1FAE5] hover:border-[#22C55E] hover:bg-white cursor-pointer active:scale-[0.99]'
+                      }`}
+                    >
+                      {showWrongCrack && <CrackOverlaySvg />}
+
+                      <span
+                        className={`relative z-10 w-8 h-8 rounded-xl flex items-center justify-center font-mono text-sm font-extrabold shrink-0 ${
+                          showCorrectPop
+                            ? 'bg-white text-[#16A34A]'
+                            : showWrongCrack
+                            ? 'bg-gray-500 text-white'
+                            : isSelected
+                            ? 'bg-[#16A34A] text-white'
+                            : 'bg-white border border-[#86EFAC] text-[#166534]'
+                        }`}
+                      >
+                        {activeQuestionForOptions.type === 'multi' && isSelected && !isRevealing ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          letter
+                        )}
+                      </span>
+                      <span className="relative z-10 text-sm font-bold leading-snug">
+                        {opt.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeQuestionForOptions.type === 'multi' && !revealState && (
+                <button
+                  type="button"
+                  disabled={selectedOpts.length === 0}
+                  onClick={(e) => submitAnswer(selectedOpts, false, e.currentTarget)}
+                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#166534] via-[#22C55E] to-[#10B981] text-white font-display font-extrabold text-base hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shadow-md"
+                >
+                  Xác nhận ({selectedOpts.length} đáp án)
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </main>
+    </div>
+  );
+};

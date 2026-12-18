@@ -1,0 +1,6 @@
+{
+  "name": "enfarm: Hành Trình Chốt Đơn",
+  "description": "Trò chơi tương tác trực tuyến về quy trình Sale & Marketing công nghệ nông nghiệp enfarm dành cho họp công ty.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
