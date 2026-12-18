@@ -3,6 +3,7 @@ import {
   Unsubscribe,
   get,
   onValue,
+  push,
   ref,
   runTransaction,
   set,
@@ -240,6 +241,14 @@ export class GameSyncClient {
     );
   }
 
+  detachRoomListener() {
+    if (this.firebaseUnsub) {
+      this.firebaseUnsub();
+      this.firebaseUnsub = null;
+    }
+    this.currentPin = null;
+  }
+
   private initBroadcastChannel() {
     if (typeof BroadcastChannel === 'undefined') return;
     this.bc = new BroadcastChannel('enfarm_realtime_sync_v1');
@@ -295,6 +304,7 @@ export class GameSyncClient {
       const existing = room.players[playerId];
       if (existing) {
         if (existing.status !== 'disqualified') {
+          existing.name = name || existing.name;
           existing.outfitId = outfitId;
           existing.avatarId = avatarId;
           existing.avatar = avatarId;
@@ -303,55 +313,19 @@ export class GameSyncClient {
         return;
       }
 
-      const dup = Object.values(room.players).find(
-        (p) => p.id !== playerId && (p.deviceId === deviceId || (fpHash && p.fpHash === fpHash))
+      const dupName = Object.values(room.players).find(
+        (p) =>
+          p.id !== playerId &&
+          p.status !== 'disqualified' &&
+          p.name.trim().toLowerCase() === name.trim().toLowerCase()
       );
-
-      if (dup) {
-        // Disqualify BOTH old and new account
-        dup.status = 'disqualified';
-        dup.cheatWarnings = Math.max(3, dup.cheatWarnings + 1);
-        dup.violations = (dup.violations ?? 0) + 1;
-        dup.disqualifyReason = `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (phát hiện đăng nhập thêm "${name}").`;
-
-        const logEntry: CheatLogEntry = {
-          id: `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          playerId,
-          playerName: `${name} & ${dup.name}`,
-          avatarId,
-          outfitId,
-          deviceId,
-          reason: 'DEVICE_DUPLICATE',
-          message: `KHÓA CẢ 2 TÀI KHOẢN: Thiết bị đã đăng ký "${dup.name}" nhưng cố tạo thêm tài khoản "${name}".`,
-          timestamp: Date.now(),
-          severity: 'critical',
-        };
-        room.cheatLogs = [logEntry, ...room.cheatLogs];
-        room.players[playerId] = {
-          id: playerId,
-          name,
-          avatarId,
-          avatar: avatarId,
-          outfitId,
-          deviceId,
-          fpHash,
-          score: 0,
-          totalTimeMs: 0,
-          currentMap: 0,
-          currentQuestionIndex: 0,
-          status: 'disqualified',
-          cheatWarnings: 3,
-          violations: 1,
-          disqualifyReason: `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (trùng với "${dup.name}").`,
-          joinedAt: Date.now(),
-          lastActiveAt: Date.now(),
-          answers: [],
-          powerUps: { fifty_fifty: 0, hint: 0, score_boost: 0, bonus_points: 0 },
-          bossesDefeated: 0,
-          streak: 0,
-          maxStreak: 0,
-        };
-        this.broadcastLocalState(room);
+      if (dupName) {
+        this.bc?.postMessage({
+          type: 'player:join_error',
+          pin: room.pin,
+          code: 'DUPLICATE_NAME',
+          message: `Tên "${name}" đã có người dùng trong phòng. Vui lòng thêm tên bộ phận (VD: ${name} - Sales).`,
+        });
         return;
       }
 
@@ -379,6 +353,15 @@ export class GameSyncClient {
         maxStreak: 0,
       };
       this.broadcastLocalState(room);
+      return;
+    }
+
+    if (type === 'local:player_leave_lobby') {
+      const playerId = String(msg.playerId || '');
+      if (room.phase === 'lobby' && room.players[playerId]) {
+        delete room.players[playerId];
+        this.broadcastLocalState(room);
+      }
       return;
     }
 
@@ -500,26 +483,33 @@ export class GameSyncClient {
       if (questionId && !player.answers.some((a) => a.questionId === questionId)) {
         const question = room.questions.find((q) => q.id === questionId);
         if (question) {
+          const penaltyMs = Math.min(question.timeLimitSec * 1000, Math.max(1000, durationMs));
           player.answers.push({
             questionId,
             selectedOptionIds: [],
             pointsEarned: 0,
             maxPoints: question.points,
-            timeTakenMs: question.timeLimitSec * 1000,
+            timeTakenMs: penaltyMs,
             isCorrect: false,
             cheated: true,
             streakAfter: 0,
             streakBonus: 0,
           });
-          player.totalTimeMs += question.timeLimitSec * 1000;
+          player.totalTimeMs += penaltyMs;
           player.currentQuestionIndex = Math.min(room.questions.length, player.answers.length);
+          player.currentMap = Math.min(
+            5,
+            Math.floor(
+              player.currentQuestionIndex / Math.max(1, Math.ceil(room.questions.length / 6))
+            )
+          );
         }
       }
 
       const isDisq = player.cheatWarnings > 2;
       if (isDisq) {
         player.status = 'disqualified';
-        player.disqualifyReason = `Rời màn hình quá 2 lần (lần thứ ${player.cheatWarnings}).`;
+        player.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
       } else if (player.currentQuestionIndex >= room.questions.length) {
         player.status = 'finished';
       }
@@ -535,7 +525,7 @@ export class GameSyncClient {
           reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
           message: isDisq
             ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${player.cheatWarnings}/2).`
-            : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s → 0 điểm câu này.`,
+            : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
           timestamp: Date.now(),
           severity: isDisq ? 'critical' : 'warning',
         },
@@ -797,23 +787,116 @@ export class GameSyncClient {
     const db = this.resolveFirebaseDb();
     if (db) {
       const safePid = sanitizeRtdbKey(playerId);
-      await update(ref(db, `rooms/${pin}/players/${safePid}`), {
-        status: 'disqualified',
-        disqualifyReason: 'Host đã loại khỏi phòng thi.',
-      });
+      const roomRef = ref(db, `rooms/${pin}`);
+      const snap = await get(roomRef);
+      if (!snap.exists()) return;
+      const roomData = snap.val() as Record<string, unknown>;
+      const isLobby =
+        roomData.phase === 'lobby' ||
+        roomData.status === 'waiting' ||
+        (!roomData.phase && !roomData.status);
+
+      if (isLobby) {
+        const updates: Record<string, null> = {
+          [`players/${safePid}`]: null,
+        };
+        const playerRecord = (roomData.players as Record<string, Record<string, unknown>> | undefined)?.[
+          safePid
+        ];
+        if (playerRecord?.deviceId) {
+          updates[`devices/${sanitizeRtdbKey(String(playerRecord.deviceId))}`] = null;
+        }
+        const devicesMap =
+          (roomData.devices as Record<string, Record<string, unknown>> | undefined) || {};
+        for (const [devKey, devVal] of Object.entries(devicesMap)) {
+          if (
+            devVal &&
+            (devVal.playerId === safePid || devVal.playerId === playerId)
+          ) {
+            updates[`devices/${devKey}`] = null;
+          }
+        }
+        await update(roomRef, updates);
+      } else {
+        await update(ref(db, `rooms/${pin}/players/${safePid}`), {
+          status: 'disqualified',
+          disqualifyReason: 'Host đã loại khỏi phòng thi.',
+        });
+      }
       return;
     }
 
     if (this.localHostRoom && this.localHostRoom.pin === pin) {
       const p = this.localHostRoom.players[playerId];
       if (p) {
-        p.status = 'disqualified';
-        p.disqualifyReason = 'Host đã loại khỏi phòng thi.';
+        if (this.localHostRoom.phase === 'lobby') {
+          delete this.localHostRoom.players[playerId];
+        } else {
+          p.status = 'disqualified';
+          p.disqualifyReason = 'Host đã loại khỏi phòng thi.';
+        }
         this.broadcastLocalState(this.localHostRoom);
       }
       return;
     }
     this.sendWs({ type: 'host:kick_player', pin, playerId });
+  }
+
+  async leaveLobby(params: {
+    pin: string;
+    playerId: string;
+    deviceId?: string;
+  }): Promise<void> {
+    if (this.firebaseUnsub) {
+      this.firebaseUnsub();
+      this.firebaseUnsub = null;
+    }
+    if (this.currentPin === params.pin) {
+      this.currentPin = null;
+    }
+
+    const db = this.resolveFirebaseDb();
+    if (db) {
+      const safePid = sanitizeRtdbKey(params.playerId);
+      const roomRef = ref(db, `rooms/${params.pin}`);
+      const snap = await get(roomRef);
+      if (!snap.exists()) return;
+      const roomData = snap.val() as Record<string, unknown>;
+      const isLobby =
+        roomData.phase === 'lobby' ||
+        roomData.status === 'waiting' ||
+        (!roomData.phase && !roomData.status);
+      if (!isLobby) return;
+
+      const updates: Record<string, null> = {
+        [`players/${safePid}`]: null,
+      };
+      if (params.deviceId) {
+        updates[`devices/${sanitizeRtdbKey(params.deviceId)}`] = null;
+      }
+      const devicesMap =
+        (roomData.devices as Record<string, Record<string, unknown>> | undefined) || {};
+      for (const [devKey, devVal] of Object.entries(devicesMap)) {
+        if (
+          devVal &&
+          (devVal.playerId === safePid || devVal.playerId === params.playerId)
+        ) {
+          updates[`devices/${devKey}`] = null;
+        }
+      }
+      await update(roomRef, updates);
+      return;
+    }
+
+    if (!this.wsFailed && this.ws?.readyState === WebSocket.OPEN) {
+      this.sendWs({ type: 'player:leave_lobby', pin: params.pin, playerId: params.playerId });
+      return;
+    }
+    this.bc?.postMessage({
+      type: 'local:player_leave_lobby',
+      pin: params.pin,
+      playerId: params.playerId,
+    });
   }
 
   async joinAsPlayer(params: {
@@ -840,7 +923,6 @@ export class GameSyncClient {
 
       const roomData = roomSnap.val() as Record<string, unknown>;
       const safePid = sanitizeRtdbKey(params.playerId);
-      const safeDevId = sanitizeRtdbKey(params.deviceId);
       const existingPlayers = (roomData.players as Record<string, Record<string, unknown>> | undefined) || {};
 
       // Same playerId reconnecting (e.g. page refresh in same tab)
@@ -848,6 +930,7 @@ export class GameSyncClient {
       if (existingSelf) {
         if (existingSelf.status !== 'disqualified') {
           await update(ref(db, `rooms/${params.pin}/players/${safePid}`), {
+            name: params.name,
             outfitId: params.outfitId,
             avatarId: params.avatarId,
             avatar: params.avatarId,
@@ -863,107 +946,21 @@ export class GameSyncClient {
         return;
       }
 
-      // Check device uniqueness atomically via runTransaction on /rooms/{pin}/devices/{deviceId}
-      const deviceRef = ref(db, `rooms/${params.pin}/devices/${safeDevId}`);
-      let conflictPlayerId: string | null = null;
-      let conflictPlayerName = '';
-
-      // Also check fingerprint hash across existing players (catches Incognito tabs on same phone)
-      for (const [eid, ep] of Object.entries(existingPlayers)) {
-        if (
-          eid !== safePid &&
-          (String(ep.deviceId || '') === params.deviceId ||
-            (params.fpHash && String(ep.fpHash || '') === params.fpHash))
-        ) {
-          conflictPlayerId = eid;
-          conflictPlayerName = String(ep.name || eid);
-          break;
-        }
-      }
-
-      if (!conflictPlayerId) {
-        const txResult = await runTransaction(deviceRef, (currentVal) => {
-          if (currentVal === null) {
-            return {
-              playerId: safePid,
-              name: params.name,
-              fpHash: params.fpHash,
-              registeredAt: Date.now(),
-            };
-          }
-          // Abort if already registered to a different playerId
-          if (currentVal.playerId && currentVal.playerId !== safePid) {
-            return undefined;
-          }
-          return currentVal;
-        });
-
-        const storedDev = txResult.snapshot.val() as RegisteredDeviceRecord | null;
-        if (!txResult.committed && storedDev && storedDev.playerId !== safePid) {
-          conflictPlayerId = sanitizeRtdbKey(storedDev.playerId);
-          conflictPlayerName = storedDev.name || conflictPlayerId;
-        }
-      }
-
-      if (conflictPlayerId) {
-        const oldPlayer = existingPlayers[conflictPlayerId];
-        const oldViolations = Number(oldPlayer?.violations ?? oldPlayer?.cheatWarnings ?? 0) + 1;
-        const logId = `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
-        const updates: Record<string, unknown> = {};
-        // Disqualify BOTH old and new accounts immediately
-        if (oldPlayer) {
-          updates[`players/${conflictPlayerId}/status`] = 'disqualified';
-          updates[`players/${conflictPlayerId}/violations`] = oldViolations;
-          updates[`players/${conflictPlayerId}/cheatWarnings`] = Math.max(3, oldViolations);
-          updates[`players/${conflictPlayerId}/disqualifyReason`] =
-            `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (thiết bị tạo thêm "${params.name}").`;
-        }
-
-        updates[`players/${safePid}`] = stripUndefined({
-          id: safePid,
-          name: params.name,
-          avatarId: params.avatarId,
-          avatar: params.avatarId,
-          outfitId: params.outfitId,
-          deviceId: params.deviceId,
-          fpHash: params.fpHash,
-          score: 0,
-          totalTimeMs: 0,
-          currentMap: 0,
-          currentQuestionIndex: 0,
-          status: 'disqualified',
-          cheatWarnings: 3,
-          violations: 1,
-          disqualifyReason: `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (trùng máy với "${conflictPlayerName}").`,
-          joinedAt: Date.now(),
-          lastActiveAt: Date.now(),
-          answers: [],
-          powerUps: { fifty_fifty: 0, hint: 0, score_boost: 0, bonus_points: 0 },
-          bossesDefeated: 0,
-          streak: 0,
-          maxStreak: 0,
-        });
-
-        updates[`antiCheatLogs/${logId}`] = stripUndefined({
-          id: logId,
-          playerId: safePid,
-          playerName: `${params.name} & ${conflictPlayerName}`,
-          avatarId: params.avatarId,
-          outfitId: params.outfitId,
-          deviceId: params.deviceId,
-          reason: 'DEVICE_DUPLICATE',
-          message: `KHÓA CẢ 2 TÀI KHOẢN: Thiết bị đã đăng ký "${conflictPlayerName}" nhưng tiếp tục tạo "${params.name}"!`,
-          timestamp: Date.now(),
-          severity: 'critical',
-        });
-
-        await update(roomRef, updates);
-        this.attachFirebaseRoomListener(db, params.pin);
+      const duplicateNamePlayer = Object.entries(existingPlayers).find(([eid, ep]) => {
+        if (eid === safePid || !ep || ep.status === 'disqualified') return false;
+        return (
+          String(ep.name || '').trim().toLowerCase() === params.name.trim().toLowerCase()
+        );
+      });
+      if (duplicateNamePlayer) {
+        this.emitError(
+          'DUPLICATE_NAME',
+          `Tên "${params.name}" đã có người dùng trong phòng. Vui lòng thêm tên bộ phận (VD: ${params.name} - Sales).`
+        );
         return;
       }
 
-      // Clean registration
+      // Clean registration (open entry — no IP/device anti-cheat lock)
       await set(
         ref(db, `rooms/${params.pin}/players/${safePid}`),
         stripUndefined({
@@ -1181,7 +1178,9 @@ export class GameSyncClient {
     questionId: string;
     durationMs: number;
   }): Promise<void> {
+    const durationMs = Math.max(1000, Math.round(Number(params.durationMs) || 3000));
     const db = this.resolveFirebaseDb();
+
     if (db) {
       const questionsSnap = await get(ref(db, `rooms/${params.pin}/questions`));
       const questions = toArray<QuestionItem>(questionsSnap.val());
@@ -1189,80 +1188,102 @@ export class GameSyncClient {
       const safePid = sanitizeRtdbKey(params.playerId);
       const playerRef = ref(db, `rooms/${params.pin}/players/${safePid}`);
 
-      let logName = params.playerId;
-      let logAvatar: AvatarId = 'sales';
-      let logOutfit: OutfitId = 'enfarm_polo';
-      let logDeviceId = '';
-      let nextWarnings = 1;
-      let isDisq = false;
+      let recordedCheat = false;
+      let logEntry: CheatLogEntry | null = null;
 
-      await runTransaction(playerRef, (current) => {
+      const txResult = await runTransaction(playerRef, (current) => {
         if (!current || current.status === 'disqualified') return current;
-        logName = String(current.name || params.playerId);
-        logAvatar = (current.avatarId || current.avatar || 'sales') as AvatarId;
-        logOutfit = (current.outfitId || 'enfarm_polo') as OutfitId;
-        logDeviceId = String(current.deviceId || '');
-
-        nextWarnings = Number(current.cheatWarnings ?? current.violations ?? 0) + 1;
-        current.cheatWarnings = nextWarnings;
-        current.violations = nextWarnings;
-        current.streak = 0;
-        current.lastActiveAt = Date.now();
 
         const answers = toArray<PlayerAnswerRecord>(current.answers);
-        if (question && !answers.some((a) => a.questionId === params.questionId)) {
-          answers.push({
-            questionId: params.questionId,
-            selectedOptionIds: [],
-            pointsEarned: 0,
-            maxPoints: question.points,
-            timeTakenMs: question.timeLimitSec * 1000,
-            isCorrect: false,
-            cheated: true,
-            streakAfter: 0,
-            streakBonus: 0,
-          });
-          current.answers = answers;
-          current.totalTimeMs = Number(current.totalTimeMs || 0) + question.timeLimitSec * 1000;
-          current.currentQuestionIndex = Math.min(questions.length, answers.length);
+        if (params.questionId && answers.some((a) => a.questionId === params.questionId)) {
+          return current;
         }
 
-        isDisq = nextWarnings > 2;
+        const warnings = Number(current.cheatWarnings ?? current.violations ?? 0) + 1;
+        current.cheatWarnings = warnings;
+        current.violations = warnings;
+        current.streak = 0;
+
+        if (question) {
+          const penaltyMs = Math.min(question.timeLimitSec * 1000, durationMs);
+          answers.push(
+            stripUndefined<PlayerAnswerRecord>({
+              questionId: params.questionId,
+              selectedOptionIds: [],
+              pointsEarned: 0,
+              maxPoints: question.points,
+              timeTakenMs: penaltyMs,
+              isCorrect: false,
+              cheated: true,
+              streakAfter: 0,
+              streakBonus: 0,
+            })
+          );
+          current.answers = answers;
+          current.totalTimeMs = Number(current.totalTimeMs || 0) + penaltyMs;
+          const nextIndex = Math.min(questions.length, answers.length);
+          current.currentQuestionIndex = nextIndex;
+          current.currentMap = Math.min(
+            5,
+            Math.floor(nextIndex / Math.max(1, Math.ceil(questions.length / 6)))
+          );
+        }
+
+        const isDisq = warnings > 2;
         if (isDisq) {
           current.status = 'disqualified';
-          current.disqualifyReason = `Rời màn hình quá 2 lần (lần thứ ${nextWarnings}) trong lúc trả lời câu hỏi.`;
-        } else if (questions.length > 0 && Number(current.currentQuestionIndex || 0) >= questions.length) {
+          current.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${warnings}).`;
+        } else if (
+          questions.length > 0 &&
+          Number(current.currentQuestionIndex || 0) >= questions.length
+        ) {
           current.status = 'finished';
         }
+        current.lastActiveAt = Date.now();
+        recordedCheat = true;
+
+        logEntry = stripUndefined<CheatLogEntry>({
+          id: `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          playerId: String(current.id || safePid),
+          playerName: String(current.name || 'Nhân sự enfarm'),
+          avatarId: (current.avatarId || current.avatar || 'sales') as AvatarId,
+          outfitId: (current.outfitId || 'enfarm_polo') as OutfitId,
+          deviceId: String(current.deviceId || ''),
+          reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
+          message: isDisq
+            ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${warnings}/2).`
+            : `Cảnh báo ${warnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
+          timestamp: Date.now(),
+          severity: isDisq ? 'critical' : 'warning',
+        });
+
         return current;
       });
 
-      const logId = `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      await set(
-        ref(db, `rooms/${params.pin}/antiCheatLogs/${logId}`),
-        stripUndefined({
-          id: logId,
-          playerId: safePid,
-          playerName: logName,
-          avatarId: logAvatar,
-          outfitId: logOutfit,
-          deviceId: logDeviceId,
-          reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
-          message: isDisq
-            ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(params.durationMs / 1000).toFixed(1)}s (vi phạm lần ${nextWarnings}/2).`
-            : `Cảnh báo lần ${nextWarnings}/2: Rời màn hình ${(params.durationMs / 1000).toFixed(1)}s khi đang thi → 0 điểm câu này.`,
-          timestamp: Date.now(),
-          severity: isDisq ? 'critical' : 'warning',
-        })
-      );
+      if (txResult.committed && recordedCheat && logEntry) {
+        await push(ref(db, `rooms/${params.pin}/antiCheatLogs`), logEntry);
+      }
       return;
     }
 
     if (!this.wsFailed && this.ws?.readyState === WebSocket.OPEN) {
-      this.sendWs({ type: 'player:cheat_event', ...params });
+      this.sendWs({
+        type: 'player:cheat_event',
+        pin: params.pin,
+        playerId: params.playerId,
+        questionId: params.questionId,
+        durationMs,
+      });
       return;
     }
-    this.bc?.postMessage({ type: 'local:cheat_event', ...params });
+
+    this.bc?.postMessage({
+      type: 'local:cheat_event',
+      pin: params.pin,
+      playerId: params.playerId,
+      questionId: params.questionId,
+      durationMs,
+    });
   }
 
   destroy() {

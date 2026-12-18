@@ -1,6 +1,5 @@
 import React from 'react';
 import { Flame, ShieldAlert, Swords, Zap } from 'lucide-react';
-import { MAP_STATIONS } from '../data/questions';
 import { AvatarId, OutfitId, QuestionType } from '../types/game';
 import { ChibiBossIcon, FullBodyRunnerChibi, RunnerMood } from './ChibiAvatars';
 
@@ -110,7 +109,6 @@ interface BattleArenaProps {
 
 export const BattleArena: React.FC<BattleArenaProps> = ({
   questionIndex,
-  totalQuestions,
   questionType,
   avatarId,
   outfitId,
@@ -119,8 +117,6 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
 }) => {
   const enemy = ENEMIES[questionIndex % ENEMIES.length];
   const isBoss = questionType === 'boss' || enemy.kind === 'boss';
-  const perMap = Math.max(1, Math.ceil(totalQuestions / 6));
-  const currentStationIdx = Math.min(5, Math.floor(questionIndex / perMap));
 
   const runnerMood: RunnerMood =
     battleOutcome === 'correct'
@@ -137,55 +133,18 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
           : 'bg-gradient-to-br from-[#165B1A] via-[#277D26] to-[#10B981] text-white border-[#22C55E]/40 shadow-md'
       }`}
     >
-      {/* Top 1–6 Action Motion Station Bar */}
-      <div className="relative z-20 px-3.5 pt-3 pb-2 border-b border-white/15 bg-black/15">
-        <div className="flex items-center justify-between gap-1 relative">
-          <div className="absolute left-3 right-3 top-3 h-1 bg-white/25 rounded-full z-0" />
-          <div
-            className="absolute left-3 top-3 h-1 bg-[#FDE047] rounded-full z-0 transition-all duration-300"
-            style={{ width: `${(currentStationIdx / 5) * 92}%` }}
-          />
-          {MAP_STATIONS.map((st, idx) => {
-            const isCurrent = idx === currentStationIdx;
-            const isPassed = idx < currentStationIdx;
-            return (
-              <div key={st.index} className="relative z-10 flex flex-col items-center w-12">
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-extrabold border-2 transition-transform ${
-                    isCurrent
-                      ? 'bg-[#FDE047] border-white text-[#142912] scale-115 shadow'
-                      : isPassed
-                      ? 'bg-[#4ADE80] border-white text-[#064E3B]'
-                      : 'bg-black/25 border-white/40 text-white/80'
-                  }`}
-                >
-                  {idx + 1}
-                </div>
-                <span
-                  className={`mt-1 text-[10px] text-center leading-tight truncate max-w-[56px] ${
-                    isCurrent ? 'font-extrabold text-[#FEF08A]' : 'text-white/75'
-                  }`}
-                >
-                  {st.name.replace('Trạm ', '')}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Boss Alert Strip */}
       {isBoss && (
-        <div className="relative z-20 px-3 py-1.5 bg-red-950/50 border-b border-[#FDE047]/30 flex items-center justify-center gap-2 text-center">
-          <Swords className="w-4 h-4 text-[#FDE047] shrink-0" />
-          <span className="text-xs font-extrabold text-[#FEF08A]">
-            Boss đang đến! Hãy trả lời đúng để tiêu diệt Boss và nhận thưởng
+        <div className="relative z-20 px-2.5 py-1 bg-red-950/55 border-b border-[#FDE047]/30 flex items-center justify-center gap-1.5 text-center">
+          <Swords className="w-3.5 h-3.5 text-[#FDE047] shrink-0" />
+          <span className="text-[11px] sm:text-xs font-extrabold text-[#FEF08A]">
+            Boss đang đến! Trả lời đúng để tiêu diệt Boss &amp; nhận thưởng
           </span>
         </div>
       )}
 
       {/* Continuous Leftward Scrolling Road & Agritech Scenery */}
-      <div className="relative h-[126px] md:h-[138px] overflow-hidden flex items-end justify-between px-3 md:px-5 pb-2">
+      <div className="relative h-[96px] sm:h-[126px] overflow-hidden flex items-end justify-between px-2.5 sm:px-5 pb-1.5 sm:pb-2">
         {/* Continuous Leftward-Moving Sky & Field Horizon */}
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 h-full w-[200%] flex animate-road-scroll opacity-45"
@@ -229,12 +188,13 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
         )}
 
         {/* Left: Full-Body Unboxed 3D Chibi Running with enfarm F Sensor */}
-        <div className="relative z-20 flex items-end gap-1.5">
+        <div className="relative z-20 flex items-end gap-1.5 shrink-0">
           <FullBodyRunnerChibi
             avatarId={avatarId}
             outfitId={outfitId}
             mood={runnerMood}
-            size={98}
+            size={96}
+            className="w-[76px] h-[76px] sm:w-[96px] sm:h-[96px]"
           />
           <div className="hidden sm:block pb-3">
             <div className="text-xs font-extrabold drop-shadow-xs truncate max-w-[100px]">
@@ -295,12 +255,12 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
         </div>
 
         {/* Right: Durian Pest / Disease Enemy */}
-        <div className="relative z-20 flex items-end gap-2 text-right">
-          <div className="pb-3 min-w-0">
-            <div className="text-[10px] font-mono font-bold text-[#FDE68A]">
+        <div className="relative z-20 flex items-end gap-1.5 sm:gap-2 text-right shrink-0">
+          <div className="pb-2 sm:pb-3 min-w-0">
+            <div className="text-[9px] sm:text-[10px] font-mono font-bold text-[#FDE68A]">
               {enemy.tag}
             </div>
-            <div className="text-xs font-extrabold leading-tight max-w-[125px] truncate drop-shadow-xs">
+            <div className="text-[11px] sm:text-xs font-extrabold leading-tight max-w-[78px] sm:max-w-[125px] truncate drop-shadow-xs">
               {enemy.name}
             </div>
           </div>
@@ -313,7 +273,9 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 : 'animate-chibi-hop'
             }
           >
-            <PestSvg enemy={enemy} size={isBoss ? 72 : 64} />
+            <div className="w-[54px] h-[54px] sm:w-[68px] sm:h-[68px] flex items-center justify-center [&>svg]:w-full [&>svg]:h-full">
+              <PestSvg enemy={enemy} size={isBoss ? 68 : 62} />
+            </div>
           </div>
         </div>
       </div>

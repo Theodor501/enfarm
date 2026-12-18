@@ -164,3 +164,11 @@ export function saveTabSessionPlayerId(pin: string, playerId: string): void {
     // ignore
   }
 }
+
+export function clearTabSessionPlayerId(pin: string): void {
+  try {
+    sessionStorage.removeItem(`enfarm_tab_player_${pin}`);
+  } catch {
+    // ignore
+  }
+}

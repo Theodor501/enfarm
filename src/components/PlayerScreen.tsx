@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -29,6 +28,7 @@ import {
   RoomState,
 } from '../types/game';
 import {
+  clearTabSessionPlayerId,
   getOrCreateDeviceIdentity,
   getTabSessionPlayerId,
   saveTabSessionPlayerId,
@@ -159,7 +159,6 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     question: QuestionItem;
     record: PlayerAnswerRecord;
   } | null>(null);
-  const [cheatBanner, setCheatBanner] = useState<string | null>(null);
 
   const [eliminatedOptionIds, setEliminatedOptionIds] = useState<string[]>([]);
   const [showHintBox, setShowHintBox] = useState(false);
@@ -167,12 +166,16 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     undefined
   );
   const [bonusToast, setBonusToast] = useState<string | null>(null);
+  const [cheatBanner, setCheatBanner] = useState<string | null>(null);
 
   const questionStartPerfRef = useRef<number>(0);
-  const awayStartRef = useRef<number | null>(null);
-  const cheatTimerRef = useRef<number | null>(null);
   const soloBotTimerRef = useRef<number | null>(null);
   const revealTimeoutRef = useRef<number | null>(null);
+  const joinedRoomPinRef = useRef<string | null>(null);
+  const voluntaryLeaveRef = useRef<boolean>(false);
+  const awayStartedAtRef = useRef<number | null>(null);
+  const awayTimerRef = useRef<number | null>(null);
+  const penalizedQuestionsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (isSolo) return;
@@ -186,6 +189,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
     const unsubErr = client.onError((err) => {
       setJoinError(err.message);
+      setMyPlayerId(null);
       setJoining(false);
     });
 
@@ -268,6 +272,29 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     return room.players[myPlayerId] || null;
   }, [room, myPlayerId]);
 
+  useEffect(() => {
+    if (isSolo || !room || !myPlayerId) return;
+    if (room.players[myPlayerId]) {
+      joinedRoomPinRef.current = room.pin;
+      voluntaryLeaveRef.current = false;
+      return;
+    }
+
+    if (joinedRoomPinRef.current === room.pin) {
+      joinedRoomPinRef.current = null;
+      clearTabSessionPlayerId(room.pin);
+      syncRef.current?.detachRoomListener();
+      setMyPlayerId(null);
+      setRoom(null);
+      if (!voluntaryLeaveRef.current) {
+        setJoinError(
+          'Bạn đã được Host mời rời khỏi phòng chờ. Vui lòng kiểm tra lại tên hoặc đổi nhân vật rồi vào lại.'
+        );
+      }
+      voluntaryLeaveRef.current = false;
+    }
+  }, [isSolo, room, myPlayerId]);
+
   const rankedPlayers = useMemo(() => {
     if (!room) return [];
     return sortLeaderboard(Object.values(room.players));
@@ -328,6 +355,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     }
 
     setMyPlayerId(playerId);
+    voluntaryLeaveRef.current = false;
     await syncRef.current?.joinAsPlayer({
       pin: cleanPin,
       playerId,
@@ -337,6 +365,23 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       deviceId,
       fpHash,
     });
+  };
+
+  const handleLeaveLobbyToChangeCharacter = async () => {
+    soundFx.playClick();
+    voluntaryLeaveRef.current = true;
+    joinedRoomPinRef.current = null;
+    if (room && me) {
+      clearTabSessionPlayerId(room.pin);
+      await syncRef.current?.leaveLobby({
+        pin: room.pin,
+        playerId: me.id,
+        deviceId: me.deviceId,
+      });
+    }
+    setMyPlayerId(null);
+    setRoom(null);
+    setJoinError(null);
   };
 
   const startSoloGame = (e: React.FormEvent) => {
@@ -401,6 +446,8 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       };
     });
 
+    penalizedQuestionsRef.current.clear();
+    setCheatBanner(null);
     setMyPlayerId(soloId);
     setRoom({
       pin: 'SOLO00',
@@ -632,71 +679,63 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     return () => window.clearInterval(interval);
   }, [currentQuestion?.id, revealState, submitAnswer]);
 
-  // Strict Anti-Cheat
-  useEffect(() => {
-    if (!room || !me || !currentQuestion || me.status !== 'playing' || revealState) return;
+  // Anti-cheat: Rời tab / rời màn hình > 3 giây khi đang trả lời câu hỏi -> Cảnh cáo & 0 điểm câu này
+  const TAB_AWAY_THRESHOLD_MS = 3000;
 
-    const triggerCheatPenalty = (durationMs: number) => {
-      if (awayStartRef.current === null) return;
-      awayStartRef.current = null;
-      if (cheatTimerRef.current) {
-        window.clearTimeout(cheatTimerRef.current);
-        cheatTimerRef.current = null;
-      }
+  const triggerTabAwayPenalty = useCallback(
+    (question: QuestionItem, durationMs: number) => {
+      if (!room || !me || revealState || lastFeedback) return;
+      if (penalizedQuestionsRef.current.has(question.id)) return;
+      penalizedQuestionsRef.current.add(question.id);
 
-      soundFx.playWarning();
-      const nextWarnCount = me.cheatWarnings + 1;
-
-      if (nextWarnCount > 2) {
-        setCheatBanner(
-          'Bạn đã rời màn hình quá 2 lần! Hệ thống đã khóa quyền thi đấu của bạn.'
-        );
-      } else {
-        setCheatBanner(
-          `Cảnh báo gian lận (${nextWarnCount}/2): Bạn đã rời màn hình ${(
-            durationMs / 1000
-          ).toFixed(1)}s. Câu này bị tính 0 điểm! Vi phạm quá 2 lần sẽ bị loại.`
-        );
-      }
+      soundFx.playWrong();
+      const safeDurationMs = Math.max(TAB_AWAY_THRESHOLD_MS, Math.round(durationMs));
+      const penaltyMs = Math.min(question.timeLimitSec * 1000, safeDurationMs);
+      const nextWarnings = (me.cheatWarnings ?? 0) + 1;
 
       const record: PlayerAnswerRecord = {
-        questionId: currentQuestion.id,
+        questionId: question.id,
         selectedOptionIds: [],
         pointsEarned: 0,
-        maxPoints: currentQuestion.points,
-        timeTakenMs: currentQuestion.timeLimitSec * 1000,
+        maxPoints: question.points,
+        timeTakenMs: penaltyMs,
         isCorrect: false,
         cheated: true,
+        streakAfter: 0,
+        streakBonus: 0,
       };
-      setLastFeedback({ question: currentQuestion, record });
 
       if (isSolo) {
         setRoom((prev) => {
           if (!prev) return prev;
           const cur = prev.players[me.id];
-          if (!cur) return prev;
-          const warns = cur.cheatWarnings + 1;
-          const isDisq = warns > 2;
-          const nextIdx = cur.currentQuestionIndex + 1;
+          if (!cur || cur.status === 'disqualified') return prev;
+          if (cur.answers.some((a) => a.questionId === question.id)) return prev;
+
+          const warnings = (cur.cheatWarnings ?? 0) + 1;
+          const nextIdx = Math.min(prev.questions.length, cur.answers.length + 1);
+          const isDisq = warnings > 2;
+
           return {
             ...prev,
             players: {
               ...prev.players,
               [me.id]: {
                 ...cur,
-                cheatWarnings: warns,
+                cheatWarnings: warnings,
+                violations: warnings,
                 streak: 0,
-                totalTimeMs: cur.totalTimeMs + currentQuestion.timeLimitSec * 1000,
+                totalTimeMs: cur.totalTimeMs + penaltyMs,
                 currentQuestionIndex: nextIdx,
+                answers: [...cur.answers, record],
                 status: isDisq
                   ? 'disqualified'
                   : nextIdx >= prev.questions.length
                   ? 'finished'
                   : 'playing',
                 disqualifyReason: isDisq
-                  ? `Rời màn hình quá 2 lần (lần thứ ${warns}) khi đang trả lời câu hỏi.`
-                  : undefined,
-                answers: [...cur.answers, record],
+                  ? `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${warnings}).`
+                  : cur.disqualifyReason,
               },
             },
           };
@@ -705,56 +744,90 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         syncRef.current?.reportCheatEvent({
           pin: room.pin,
           playerId: me.id,
-          questionId: currentQuestion.id,
-          durationMs,
+          questionId: question.id,
+          durationMs: safeDurationMs,
         });
       }
+
+      setCheatBanner(
+        `Cảnh cáo gian lận (${Math.min(nextWarnings, 2)}/2): Bạn đã rời màn hình ${(safeDurationMs / 1000).toFixed(1)}s (> 3s). Câu này bị tính 0 điểm và mất chuỗi Win Streak!`
+      );
+      setLastFeedback({ question, record });
+    },
+    [room, me, revealState, lastFeedback, isSolo]
+  );
+
+  useEffect(() => {
+    if (!room || !me || room.phase !== 'playing' || me.status !== 'playing' || !currentQuestion || revealState || lastFeedback) {
+      if (awayTimerRef.current) {
+        window.clearTimeout(awayTimerRef.current);
+        awayTimerRef.current = null;
+      }
+      awayStartedAtRef.current = null;
+      return;
+    }
+
+    const qSnapshot = currentQuestion;
+
+    const clearAwayState = () => {
+      if (awayTimerRef.current) {
+        window.clearTimeout(awayTimerRef.current);
+        awayTimerRef.current = null;
+      }
+      awayStartedAtRef.current = null;
     };
 
-    const handleLeave = () => {
-      if (awayStartRef.current !== null) return;
-      awayStartRef.current = Date.now();
-      cheatTimerRef.current = window.setTimeout(() => {
-        if (awayStartRef.current !== null) {
-          triggerCheatPenalty(Date.now() - awayStartRef.current);
+    const startAwayTracking = () => {
+      if (awayStartedAtRef.current !== null) return;
+      awayStartedAtRef.current = Date.now();
+      awayTimerRef.current = window.setTimeout(() => {
+        const started = awayStartedAtRef.current;
+        if (started !== null) {
+          const elapsed = Date.now() - started;
+          clearAwayState();
+          triggerTabAwayPenalty(qSnapshot, elapsed);
         }
-      }, 3050);
+      }, TAB_AWAY_THRESHOLD_MS);
     };
 
-    const handleReturn = () => {
-      if (awayStartRef.current === null) return;
-      const elapsed = Date.now() - awayStartRef.current;
-      if (elapsed >= 3000) {
-        triggerCheatPenalty(elapsed);
-      } else {
-        awayStartRef.current = null;
-        if (cheatTimerRef.current) {
-          window.clearTimeout(cheatTimerRef.current);
-          cheatTimerRef.current = null;
-        }
+    const finishAwayTrackingIfReturned = () => {
+      if (awayStartedAtRef.current === null) return;
+      const elapsed = Date.now() - awayStartedAtRef.current;
+      clearAwayState();
+      if (elapsed >= TAB_AWAY_THRESHOLD_MS) {
+        triggerTabAwayPenalty(qSnapshot, elapsed);
       }
     };
 
     const onVisibilityChange = () => {
-      if (document.hidden) handleLeave();
-      else handleReturn();
+      if (document.visibilityState === 'hidden') {
+        startAwayTracking();
+      } else if (document.visibilityState === 'visible') {
+        finishAwayTrackingIfReturned();
+      }
+    };
+
+    const onWindowBlur = () => {
+      startAwayTracking();
+    };
+
+    const onWindowFocus = () => {
+      if (document.visibilityState === 'visible') {
+        finishAwayTrackingIfReturned();
+      }
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('blur', handleLeave);
-    window.addEventListener('focus', handleReturn);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
 
     return () => {
+      clearAwayState();
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('blur', handleLeave);
-      window.removeEventListener('focus', handleReturn);
-      if (cheatTimerRef.current) {
-        window.clearTimeout(cheatTimerRef.current);
-        cheatTimerRef.current = null;
-      }
-      awayStartRef.current = null;
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('focus', onWindowFocus);
     };
-  }, [room?.pin, me?.id, me?.status, me?.cheatWarnings, currentQuestion?.id, revealState, isSolo]);
+  }, [room?.phase, me?.status, currentQuestion?.id, revealState, lastFeedback, triggerTabAwayPenalty]);
 
   // =========================================================================
   // RENDER 1: DISQUALIFIED HARD LOCK
@@ -938,6 +1011,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               })}
             </div>
 
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Chống gian lận: Rời màn hình quá <strong>3 giây</strong> khi đang trả lời sẽ bị cảnh cáo &amp; tính <strong>0đ</strong> câu đó (quá 2 lần bị loại).
+              </span>
+            </div>
+
             <div className="sticky bottom-2 z-20 sm:static pt-1 bg-white/90 sm:bg-transparent backdrop-blur-xs rounded-2xl">
               <button
                 type="submit"
@@ -965,10 +1045,21 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     return (
       <div className="min-h-dvh bg-enfarm-pattern flex flex-col items-center justify-center p-4 sm:p-5 text-center">
         <div className="max-w-lg w-full bg-white border border-[#BBF7D0] rounded-3xl p-5 sm:p-6 space-y-4 shadow-md">
-          <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-[#16A34A] tabular-nums">
-            <span>Phòng {room.pin}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-sans">{roleLabel}</span>
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleLeaveLobbyToChangeCharacter}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BBF7D0] bg-[#F4FBF2] text-xs font-extrabold text-[#166534] hover:bg-[#DCFCE7] cursor-pointer whitespace-nowrap min-h-[40px]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Quay lại đổi nhân vật
+            </button>
+
+            <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-[#16A34A] tabular-nums truncate">
+              <span>Phòng {room.pin}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-sans truncate">{roleLabel}</span>
+            </div>
           </div>
 
           <WaitingOrchardScene avatarId={me.avatarId} outfitId={me.outfitId} />
@@ -1049,7 +1140,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 </div>
                 <h2 className="text-xl font-extrabold text-[#142912]">{me.name}</h2>
                 <div className="text-xs font-mono text-[#166534] tabular-nums">
-                  {me.score} điểm · {formatCompactMs(me.totalTimeMs)}
+                  {me.score} điểm · Tổng thời gian: {formatCompactMs(me.totalTimeMs)} · Win Streak: x{me.maxStreak ?? 0}
                 </div>
               </div>
             </div>
@@ -1070,7 +1161,6 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 ? () => {
                     setLastFeedback(null);
                     setRevealState(null);
-                    setCheatBanner(null);
                     setRoom(null);
                     setMyPlayerId(null);
                   }
@@ -1145,24 +1235,31 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           : 'bg-enfarm-pattern'
       }`}
     >
-      {/* Compact Sticky Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#BBF7D0] px-4 py-2.5">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+      {/* Compact Header */}
+      <header className="bg-white/95 backdrop-blur-md border-b border-[#BBF7D0] px-3.5 sm:px-4 py-2">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <ChibiAvatar avatarId={me.avatarId} outfitId={me.outfitId} size={34} />
+            <ChibiAvatar avatarId={me.avatarId} outfitId={me.outfitId} size={30} />
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-[#142912] truncate">
                 Map {station.index + 1}: {station.name}
               </div>
-              <div className="text-[11px] font-mono font-bold text-[#166534] tabular-nums">
-                Câu {qNumber}/{room.questions.length} · {me.score} đ · Hạng #{myRank}
+              <div className="text-[11px] font-mono font-bold text-[#166534] tabular-nums flex items-center gap-1.5 flex-wrap">
+                <span>
+                  Câu {qNumber}/{room.questions.length} · {me.score} đ · #{myRank}
+                </span>
+                {(me.cheatWarnings ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-extrabold">
+                    ⚠️ {me.cheatWarnings}/2
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           {!lastFeedback && !revealState && currentQuestion && (
             <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-sm font-extrabold tabular-nums shrink-0 ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl font-mono text-xs sm:text-sm font-extrabold tabular-nums shrink-0 ${
                 timeLeftSec <= 8
                   ? 'bg-red-100 text-red-700'
                   : isBossQuestion
@@ -1170,14 +1267,14 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   : 'bg-gradient-to-r from-[#166534] to-[#22C55E] text-white'
               }`}
             >
-              <Clock className="w-4 h-4" />
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>{timeLeftSec}s</span>
             </div>
           )}
         </div>
 
         {!lastFeedback && !revealState && currentQuestion && (
-          <div className="max-w-2xl mx-auto mt-2 h-1.5 bg-[#DCFCE7] rounded-full overflow-hidden">
+          <div className="max-w-2xl mx-auto mt-1.5 h-1.5 bg-[#DCFCE7] rounded-full overflow-hidden">
             <div
               className={`h-full transition-all duration-500 ${
                 timeLeftSec <= 8
@@ -1197,17 +1294,19 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         )}
       </header>
 
-      <main className="flex-1 max-w-2xl w-full mx-auto p-4 space-y-3.5">
-        {/* Motion Action 1-6 Runner Arena (Always visible during Question, Reveal, and Feedback!) */}
-        <BattleArena
-          questionIndex={displayQuestionIdx}
-          totalQuestions={room.questions.length}
-          questionType={activeQ.type}
-          avatarId={me.avatarId}
-          outfitId={me.outfitId}
-          playerName={me.name}
-          battleOutcome={battleOutcome}
-        />
+      <main className="flex-1 max-w-2xl w-full mx-auto p-3 sm:p-4 space-y-2.5 sm:space-y-3.5">
+        {/* Motion Action Runner Arena — Sticky at top on mobile so pest-zapping motion is NEVER cut off */}
+        <div className="sticky top-1 sm:static z-30">
+          <BattleArena
+            questionIndex={displayQuestionIdx}
+            totalQuestions={room.questions.length}
+            questionType={activeQ.type}
+            avatarId={me.avatarId}
+            outfitId={me.outfitId}
+            playerName={me.name}
+            battleOutcome={battleOutcome}
+          />
+        </div>
 
         {/* Animated Win Streak Bar */}
         <WinStreakBar
@@ -1219,9 +1318,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         />
 
         {cheatBanner && (
-          <div className="bg-red-50 border border-red-300 rounded-xl p-3.5 text-xs text-red-900 flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            <div className="flex-1 font-bold leading-relaxed">{cheatBanner}</div>
+          <div className="bg-red-50 border-2 border-red-400 rounded-2xl px-3.5 py-2.5 text-xs font-extrabold text-red-800 flex items-start gap-2 shadow-sm">
+            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{cheatBanner}</span>
           </div>
         )}
 
@@ -1262,13 +1361,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 }`}
               >
                 <Trophy className="w-5 h-5" />
-                <span>
-                  {lastFeedback.record.cheated
-                    ? '0 điểm (Vi phạm rời màn hình)'
-                    : lastFeedback.record.pointsEarned > 0
-                    ? `+${lastFeedback.record.pointsEarned} điểm!`
-                    : '0 điểm — Chưa chính xác'}
-                </span>
+              <span>
+                {lastFeedback.record.cheated
+                  ? '0 điểm (Vi phạm rời màn hình > 3s)'
+                  : lastFeedback.record.pointsEarned > 0
+                  ? `+${lastFeedback.record.pointsEarned} điểm!`
+                  : '0 điểm — Chưa chính xác'}
+              </span>
                 {(lastFeedback.record.streakBonus ?? 0) > 0 && (
                   <span className="text-xs font-mono font-extrabold px-2 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]">
                     +{lastFeedback.record.streakBonus}đ Win Streak x{lastFeedback.record.streakAfter}
@@ -1324,9 +1423,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           </div>
         ) : activeQuestionForOptions ? (
           /* ================= ACTIVE QUESTION + POWER-UPS + REVEAL ================= */
-          <div className="space-y-3">
-            {/* Highlighted Power-Up Buttons with Big Titles & Short Explanations */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="space-y-2.5 sm:space-y-3">
+            {/* Compact 1-Row Power-Up Strip on Mobile, Full Details on Desktop */}
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
               <button
                 type="button"
                 disabled={
@@ -1335,20 +1434,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   eliminatedOptionIds.length > 0
                 }
                 onClick={() => handleUsePowerUp('fifty_fifty')}
-                className="p-3 rounded-2xl border-2 border-[#38BDF8] bg-gradient-to-br from-[#F0F9FF] to-[#E0F2FE] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#38BDF8] bg-gradient-to-br from-[#F0F9FF] to-[#E0F2FE] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
               >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-[#0284C7] shrink-0" />
-                    <span className="font-display text-sm font-extrabold text-[#0C4A6E]">
-                      50 / 50
+                <div className="flex items-center justify-between gap-0.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0284C7] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#0C4A6E] truncate">
+                      50/50
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-extrabold text-[#0284C7] tabular-nums">
+                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#0284C7] tabular-nums shrink-0">
                     x{powerUps.fifty_fifty}
                   </span>
                 </div>
-                <div className="text-[11px] font-bold text-[#0369A1] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-[#0369A1] mt-0.5 leading-tight">
                   Loại đáp án sai
                 </div>
               </button>
@@ -1357,20 +1456,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 type="button"
                 disabled={Boolean(revealState) || powerUps.hint <= 0 || showHintBox}
                 onClick={() => handleUsePowerUp('hint')}
-                className="p-3 rounded-2xl border-2 border-[#FBBF24] bg-gradient-to-br from-[#FFFBEB] to-[#FEF3C7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#FBBF24] bg-gradient-to-br from-[#FFFBEB] to-[#FEF3C7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
               >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <Lightbulb className="w-4 h-4 text-[#D97706] shrink-0" />
-                    <span className="font-display text-sm font-extrabold text-[#78350F]">
+                <div className="flex items-center justify-between gap-0.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#D97706] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#78350F] truncate">
                       Gợi ý
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-extrabold text-[#B45309] tabular-nums">
+                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#B45309] tabular-nums shrink-0">
                     x{powerUps.hint}
                   </span>
                 </div>
-                <div className="text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
                   Mở mẹo chuyên gia
                 </div>
               </button>
@@ -1383,20 +1482,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   Boolean(activeScorePowerUp)
                 }
                 onClick={() => handleUsePowerUp('score_boost')}
-                className="p-3 rounded-2xl border-2 border-[#22C55E] bg-gradient-to-br from-[#ECFDF5] to-[#DCFCE7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-sm transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#22C55E] bg-gradient-to-br from-[#ECFDF5] to-[#DCFCE7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
               >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <Crown className="w-4 h-4 text-[#16A34A] shrink-0" />
-                    <span className="font-display text-sm font-extrabold text-[#14532D]">
-                      Nhân 1.5đ
+                <div className="flex items-center justify-between gap-0.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#16A34A] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#14532D] truncate">
+                      x1.5đ
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-extrabold text-[#16A34A] tabular-nums">
+                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#16A34A] tabular-nums shrink-0">
                     x{powerUps.score_boost}
                   </span>
                 </div>
-                <div className="text-[11px] font-bold text-[#15803D] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-[#15803D] mt-0.5 leading-tight">
                   Tăng 50% điểm câu
                 </div>
               </button>
@@ -1405,24 +1504,24 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 type="button"
                 disabled={Boolean(revealState) || powerUps.bonus_points <= 0}
                 onClick={() => handleUsePowerUp('bonus_points')}
-                className={`p-3 rounded-2xl border-2 text-left shadow-sm transition-transform active:scale-[0.98] ${
+                className={`p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 text-left shadow-xs transition-transform active:scale-[0.98] ${
                   powerUps.bonus_points > 0
                     ? 'border-[#F59E0B] bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] cursor-pointer'
                     : 'border-dashed border-[#CBD5E1] bg-white/80 opacity-60 cursor-not-allowed'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <PlusCircle className="w-4 h-4 text-[#B45309] shrink-0" />
-                    <span className="font-display text-sm font-extrabold text-[#78350F]">
-                      +100 Điểm
+                <div className="flex items-center justify-between gap-0.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <PlusCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#B45309] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#78350F] truncate">
+                      +100đ
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-extrabold text-[#B45309] tabular-nums">
+                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#B45309] tabular-nums shrink-0">
                     {powerUps.bonus_points > 0 ? `x${powerUps.bonus_points}` : 'Boss'}
                   </span>
                 </div>
-                <div className="text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
                   Thưởng diệt Boss
                 </div>
               </button>
@@ -1436,16 +1535,16 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
             {/* Question Card */}
             <div
-              className={`rounded-3xl p-5 space-y-4 shadow-md ${
+              className={`rounded-3xl p-3.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-md ${
                 activeQuestionForOptions.type === 'boss'
                   ? 'bg-gradient-to-b from-[#FFFBEB] to-white boss-fire-frame'
                   : 'bg-white border border-[#BBF7D0]'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-extrabold">
                 {activeQuestionForOptions.type === 'boss' ? (
                   <span className="inline-flex items-center gap-1 text-[#B45309]">
-                    <Crown className="w-4 h-4" />
+                    <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     BOSS · {activeQuestionForOptions.points} điểm
                   </span>
                 ) : activeQuestionForOptions.type === 'multi' ? (
@@ -1460,7 +1559,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               </div>
 
               {showHintBox && (
-                <div className="bg-[#FEF3C7] border border-[#F59E0B] rounded-2xl p-3 text-xs text-[#78350F] flex items-start gap-2">
+                <div className="bg-[#FEF3C7] border border-[#F59E0B] rounded-2xl p-2.5 sm:p-3 text-xs text-[#78350F] flex items-start gap-2">
                   <Lightbulb className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
                   <div>
                     <strong>Gợi ý:</strong>{' '}
@@ -1470,11 +1569,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 </div>
               )}
 
-              <h2 className="text-base md:text-lg font-extrabold text-[#142912] leading-snug">
+              <h2 className="text-sm sm:text-lg font-extrabold text-[#142912] leading-snug">
                 {activeQuestionForOptions.prompt}
               </h2>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2 sm:space-y-2.5">
                 {shuffledOptions.map((opt, idx) => {
                   const letter = String.fromCharCode(65 + idx);
                   const isSelected = selectedOpts.includes(opt.id);
@@ -1500,7 +1599,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                           submitAnswer([opt.id], false, e.currentTarget);
                         }
                       }}
-                      className={`relative overflow-hidden w-full min-h-[56px] p-3.5 rounded-2xl border-2 text-left flex items-center gap-3 transition-all ${
+                      className={`relative overflow-hidden w-full min-h-[46px] sm:min-h-[54px] p-2.5 sm:p-3.5 rounded-2xl border-2 text-left flex items-center gap-2.5 sm:gap-3 transition-all ${
                         showCorrectPop
                           ? 'bg-gradient-to-r from-[#16A34A] to-[#22C55E] border-[#15803D] text-white shadow-lg animate-correct-pop'
                           : showWrongCrack

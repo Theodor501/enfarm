@@ -6,7 +6,6 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import type {
   AvatarId,
-  CheatLogEntry,
   OutfitId,
   PlayerAnswerRecord,
   PlayerState,
@@ -215,8 +214,25 @@ async function startServer() {
           const playerId = String(data.playerId || '');
           const room = rooms.get(pin);
           if (!room || !room.players[playerId]) return;
-          room.players[playerId].status = 'disqualified';
-          room.players[playerId].disqualifyReason = 'Host đã loại khỏi phòng thi.';
+          if (room.phase === 'lobby') {
+            delete room.players[playerId];
+          } else {
+            room.players[playerId].status = 'disqualified';
+            room.players[playerId].disqualifyReason = 'Host đã loại khỏi phòng thi.';
+          }
+          broadcastRoom(pin);
+          return;
+        }
+
+        if (type === 'player:leave_lobby') {
+          const pin = String(data.pin || '').trim();
+          const playerId = String(data.playerId || '').trim();
+          const room = rooms.get(pin);
+          if (!room || room.phase !== 'lobby' || !room.players[playerId]) return;
+          delete room.players[playerId];
+          if (client.playerId === playerId) {
+            client.playerId = undefined;
+          }
           broadcastRoom(pin);
           return;
         }
@@ -251,6 +267,7 @@ async function startServer() {
 
           const existingSelf = room.players[playerId];
           if (existingSelf) {
+            existingSelf.name = name || existingSelf.name;
             existingSelf.outfitId = outfitId;
             existingSelf.avatarId = avatarId;
             client.role = 'player';
@@ -261,60 +278,18 @@ async function startServer() {
             return;
           }
 
-          const duplicatePlayer = Object.values(room.players).find(
+          const duplicateNamePlayer = Object.values(room.players).find(
             (p) =>
               p.id !== playerId &&
-              (p.deviceId === deviceId || (fpHash && p.fpHash === fpHash))
+              p.status !== 'disqualified' &&
+              p.name.trim().toLowerCase() === name.trim().toLowerCase()
           );
-
-          if (duplicatePlayer) {
-            duplicatePlayer.status = 'disqualified';
-            duplicatePlayer.cheatWarnings = Math.max(3, duplicatePlayer.cheatWarnings + 1);
-            duplicatePlayer.violations = (duplicatePlayer.violations ?? 0) + 1;
-            duplicatePlayer.disqualifyReason = `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (phát hiện tạo thêm "${name}").`;
-
-            const logEntry: CheatLogEntry = {
-              id: `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              playerId,
-              playerName: `${name} & ${duplicatePlayer.name}`,
-              avatarId,
-              outfitId,
-              deviceId,
-              reason: 'DEVICE_DUPLICATE',
-              message: `KHÓA CẢ 2 TÀI KHOẢN: Thiết bị này đã đăng nhập "${duplicatePlayer.name}" nhưng tiếp tục tạo tài khoản "${name}"!`,
-              timestamp: Date.now(),
-              severity: 'critical',
-            };
-            room.cheatLogs.unshift(logEntry);
-
-            const disqPlayer: PlayerState = {
-              id: playerId,
-              name,
-              avatarId,
-              outfitId,
-              deviceId,
-              fpHash,
-              score: 0,
-              totalTimeMs: 0,
-              currentQuestionIndex: 0,
-              status: 'disqualified',
-              cheatWarnings: 3,
-              disqualifyReason: `Vi phạm khóa cứng 1 thiết bị = 1 tài khoản (trùng với "${duplicatePlayer.name}").`,
-              joinedAt: Date.now(),
-              lastActiveAt: Date.now(),
-              answers: [],
-              powerUps: { fifty_fifty: 0, hint: 0, score_boost: 0, bonus_points: 0 },
-              bossesDefeated: 0,
-              streak: 0,
-              maxStreak: 0,
-            };
-            room.players[playerId] = disqPlayer;
-
-            client.role = 'player';
-            client.playerId = playerId;
-            attachClientToRoom(client, pin);
-            broadcastRoom(pin);
-            sendJson(ws, { type: 'player:joined', playerId, room });
+          if (duplicateNamePlayer) {
+            sendJson(ws, {
+              type: 'player:join_error',
+              code: 'DUPLICATE_NAME',
+              message: `Tên "${name}" đã có người dùng trong phòng. Vui lòng thêm tên bộ phận (VD: ${name} - Sales).`,
+            });
             return;
           }
 
@@ -478,35 +453,42 @@ async function startServer() {
           const pin = String(data.pin || '').trim();
           const playerId = String(data.playerId || '').trim();
           const questionId = String(data.questionId || '').trim();
-          const durationMs = Math.round(Number(data.durationMs) || 3000);
+          const durationMs = Math.max(1000, Math.round(Number(data.durationMs) || 3000));
 
           const room = rooms.get(pin);
           if (!room) return;
           const player = room.players[playerId];
-          if (!player || player.status === 'disqualified') return;
+          if (!player || player.status === 'disqualified' || room.phase !== 'playing') return;
+          if (questionId && player.answers.some((a) => a.questionId === questionId)) {
+            return;
+          }
 
           player.cheatWarnings += 1;
+          player.violations = (player.violations ?? 0) + 1;
           player.streak = 0;
-          player.lastActiveAt = Date.now();
 
-          if (questionId && !player.answers.some((a) => a.questionId === questionId)) {
+          if (questionId) {
             const question = room.questions.find((q) => q.id === questionId);
             if (question) {
+              const penaltyMs = Math.min(question.timeLimitSec * 1000, durationMs);
               player.answers.push({
                 questionId,
                 selectedOptionIds: [],
                 pointsEarned: 0,
                 maxPoints: question.points,
-                timeTakenMs: question.timeLimitSec * 1000,
+                timeTakenMs: penaltyMs,
                 isCorrect: false,
                 cheated: true,
                 streakAfter: 0,
                 streakBonus: 0,
               });
-              player.totalTimeMs += question.timeLimitSec * 1000;
-              player.currentQuestionIndex = Math.min(
-                room.questions.length,
-                player.answers.length
+              player.totalTimeMs += penaltyMs;
+              player.currentQuestionIndex = Math.min(room.questions.length, player.answers.length);
+              player.currentMap = Math.min(
+                5,
+                Math.floor(
+                  player.currentQuestionIndex / Math.max(1, Math.ceil(room.questions.length / 6))
+                )
               );
             }
           }
@@ -514,26 +496,30 @@ async function startServer() {
           const isDisq = player.cheatWarnings > 2;
           if (isDisq) {
             player.status = 'disqualified';
-            player.disqualifyReason = `Rời màn hình quá 2 lần (lần thứ ${player.cheatWarnings}) trong lúc trả lời câu hỏi.`;
+            player.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
           } else if (player.currentQuestionIndex >= room.questions.length) {
             player.status = 'finished';
           }
+          player.lastActiveAt = Date.now();
 
-          const logEntry: CheatLogEntry = {
-            id: `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            playerId: player.id,
-            playerName: player.name,
-            avatarId: player.avatarId,
-            outfitId: player.outfitId,
-            deviceId: player.deviceId,
-            reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
-            message: isDisq
-              ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (vi phạm lần ${player.cheatWarnings}/2).`
-              : `Cảnh báo lần ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s khi đang thi → 0 điểm câu này.`,
-            timestamp: Date.now(),
-            severity: isDisq ? 'critical' : 'warning',
-          };
-          room.cheatLogs.unshift(logEntry);
+          room.cheatLogs = [
+            {
+              id: `cheat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              playerId: player.id,
+              playerName: player.name,
+              avatarId: player.avatarId,
+              outfitId: player.outfitId,
+              deviceId: player.deviceId,
+              reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
+              message: isDisq
+                ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${player.cheatWarnings}/2).`
+                : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
+              timestamp: Date.now(),
+              severity: isDisq ? 'critical' : 'warning',
+            },
+            ...room.cheatLogs,
+          ];
+
           broadcastRoom(pin);
           return;
         }

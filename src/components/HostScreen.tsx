@@ -1,16 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
   Database,
   Edit3,
   Flag,
+  Flame,
   Play,
   RotateCcw,
   ShieldAlert,
+  Swords,
+  UserX,
   Users,
   Volume2,
   VolumeX,
@@ -322,7 +324,7 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                     </p>
                   </div>
                 ) : (
-                  <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[380px] overflow-y-auto pr-1">
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-[380px] overflow-y-auto pr-1">
                     {playersList.map((p) => (
                       <div
                         key={p.id}
@@ -338,9 +340,22 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                             {p.name}
                           </div>
                           <div className="text-[11px] text-[#4B5E44] truncate">
-                            {p.status === 'disqualified' ? 'Bị khóa gian lận' : 'Sẵn sàng'}
+                            Sẵn sàng
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            syncRef.current?.kickPlayer(room.pin, p.id);
+                          }}
+                          title={`Loại ${p.name} khỏi phòng chờ`}
+                          aria-label={`Loại ${p.name} khỏi phòng chờ`}
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 hover:border-red-300 text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>Loại</span>
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -454,11 +469,6 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                                 <div>
                                   <div className="font-bold text-[#1D2B19] flex items-center gap-1.5">
                                     <span>{p.name}</span>
-                                    {p.cheatWarnings > 0 && !isDisq && (
-                                      <span className="text-[11px] text-amber-700 font-semibold">
-                                        ({p.cheatWarnings} cảnh báo)
-                                      </span>
-                                    )}
                                   </div>
                                   <div className="text-xs text-[#4B5E44] flex flex-wrap items-center gap-1.5">
                                     <span>
@@ -468,6 +478,11 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                                     {(p.streak ?? 0) >= 2 && (
                                       <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-mono font-bold text-[10px]">
                                         🔥 x{p.streak}
+                                      </span>
+                                    )}
+                                    {(p.cheatWarnings ?? 0) > 0 && !isDisq && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-mono font-bold text-[10px]">
+                                        ⚠️ {p.cheatWarnings}/2
                                       </span>
                                     )}
                                     {p.bossesDefeated > 0 && (
@@ -516,48 +531,124 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                 </div>
               </div>
 
-              {/* Anti-Cheat Live Log */}
-              <div className="lg:col-span-4 bg-white border border-[#DCE7D2] rounded-2xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2EBD9] flex items-center justify-between bg-[#FFF8F8]">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlert className="w-5 h-5 text-red-600" />
-                    <h3 className="text-base font-extrabold text-red-900">
-                      Giám sát Chống Gian Lận
-                    </h3>
+              {/* Right Column: Anti-Cheat Monitor + Win Streak & Boss Highlights */}
+              <div className="lg:col-span-4 space-y-6">
+                {/* Anti-Cheat Monitor (> 3s Tab Switch) */}
+                <div className="bg-white border border-[#DCE7D2] rounded-2xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[#E2EBD9] flex items-center justify-between bg-gradient-to-r from-[#FEF2F2] to-white">
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="w-5 h-5 text-red-600" />
+                      <h3 className="text-sm font-extrabold text-[#1D2B19]">
+                        Chống gian lận (Rời tab &gt; 3s)
+                      </h3>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-red-600 tabular-nums">
+                      {room.cheatLogs.length} vi phạm
+                    </span>
                   </div>
-                  <span className="font-mono text-xs font-bold text-red-700 tabular-nums">
-                    {room.cheatLogs.length} sự kiện
-                  </span>
+
+                  <div className="p-3.5 space-y-2 max-h-[240px] overflow-y-auto">
+                    {room.cheatLogs.length === 0 ? (
+                      <div className="py-5 text-center text-xs text-[#4B5E44]">
+                        Chưa ghi nhận trường hợp rời màn hình quá 3 giây.
+                      </div>
+                    ) : (
+                      room.cheatLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className={`rounded-xl px-3 py-2 border text-xs flex items-start gap-2.5 ${
+                            log.severity === 'critical'
+                              ? 'bg-red-50 border-red-300 text-red-900'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          <ChibiAvatar
+                            avatarId={log.avatarId}
+                            outfitId={log.outfitId}
+                            size={28}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold truncate">{log.playerName}</span>
+                              <span className="font-mono text-[10px] opacity-75 shrink-0 tabular-nums">
+                                {new Date(log.timestamp).toLocaleTimeString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-medium mt-0.5 leading-snug">
+                              {log.message}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
 
-                <div className="p-4 space-y-3 max-h-[520px] overflow-y-auto">
-                  {room.cheatLogs.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-[#4B5E44]">
-                      Chưa ghi nhận hành vi gian lận nào. Hệ thống đang giám sát khóa cứng thiết bị và chuyển tab/blur.
+                {/* Live Win Streak & Boss Highlights */}
+                <div className="bg-white border border-[#DCE7D2] rounded-2xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#E2EBD9] flex items-center justify-between bg-gradient-to-r from-[#FFFBEB] to-white">
+                    <div className="flex items-center gap-2">
+                      <Flame className="w-5 h-5 text-[#D97706]" />
+                      <h3 className="text-base font-extrabold text-[#1D2B19]">
+                        Kỷ lục Win Streak &amp; Diệt Boss
+                      </h3>
                     </div>
-                  ) : (
-                    room.cheatLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        className={`rounded-xl p-3 border text-xs space-y-1 ${
-                          log.severity === 'critical'
-                            ? 'bg-red-50 border-red-300 text-red-900'
-                            : 'bg-amber-50 border-amber-300 text-amber-950'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 font-bold">
-                          <span className="flex items-center gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                            {log.playerName}
-                          </span>
-                          <span className="font-mono text-[11px] opacity-75">
-                            {new Date(log.timestamp).toLocaleTimeString('vi-VN')}
-                          </span>
-                        </div>
-                        <p className="leading-relaxed">{log.message}</p>
+                    <span className="font-mono text-xs font-bold text-[#B45309] tabular-nums">
+                      {playersList.reduce((sum, p) => sum + (p.bossesDefeated || 0), 0)} Boss
+                    </span>
+                  </div>
+
+                  <div className="p-4 space-y-2.5 max-h-[340px] overflow-y-auto">
+                    {playersList.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-[#4B5E44]">
+                        Chưa có người chơi trong phòng.
                       </div>
-                    ))
-                  )}
+                    ) : (
+                      [...playersList]
+                        .sort(
+                          (a, b) =>
+                            (b.maxStreak ?? 0) - (a.maxStreak ?? 0) ||
+                            b.bossesDefeated - a.bossesDefeated ||
+                            b.score - a.score
+                        )
+                        .slice(0, 8)
+                        .map((p, idx) => (
+                          <div
+                            key={p.id}
+                            className="rounded-xl px-3 py-2.5 border border-[#E2EBD9] bg-[#F9FBF7] flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="font-mono font-bold text-[#4B5E44] w-5 shrink-0 tabular-nums">
+                                #{idx + 1}
+                              </span>
+                              <ChibiAvatar avatarId={p.avatarId} outfitId={p.outfitId} size={30} />
+                              <div className="min-w-0">
+                                <div className="font-bold text-[#1D2B19] truncate">{p.name}</div>
+                                <div className="text-[11px] text-[#4B5E44] font-mono tabular-nums">
+                                  {formatCompactMs(p.totalTimeMs)}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 font-mono font-bold tabular-nums">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309]">
+                                <Flame className="w-3 h-3" />
+                                x{p.maxStreak ?? 0}
+                              </span>
+                              {p.bossesDefeated > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534]">
+                                  <Swords className="w-3 h-3" />
+                                  {p.bossesDefeated}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

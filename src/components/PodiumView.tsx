@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import { Crown, Download, Flame, RotateCcw, Sparkles, Trophy } from 'lucide-react';
+import { Clock, Crown, Download, Flame, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { PlayerState } from '../types/game';
 import { formatCompactMs, sortLeaderboard } from '../utils/scoring';
 import { soundFx } from '../utils/soundFx';
@@ -117,20 +117,22 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
       'Ten',
       'Vai_Tro',
       'Diem',
+      'Tong_Thoi_Gian',
       'Tong_Thoi_Gian_ms',
-      'Ky_Luc_Streak',
+      'Ky_Luc_Win_Streak',
+      'Boss_Da_Diet',
       'Trang_Thai',
-      'Canh_Bao_Gian_Lan',
     ];
     const rows = ranked.map((p, idx) => [
       idx + 1,
       `"${p.name.replace(/"/g, '""')}"`,
       p.avatarId,
       p.score,
+      formatCompactMs(p.totalTimeMs),
       p.totalTimeMs,
       p.maxStreak ?? 0,
+      p.bossesDefeated ?? 0,
       p.status,
-      p.cheatWarnings,
     ]);
     const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -201,14 +203,19 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                 <div className="font-display font-extrabold text-sm md:text-lg text-white truncate max-w-full">
                   {second.name}
                 </div>
-                <div className="text-xs font-mono font-bold text-[#E2E8F0] tabular-nums">
-                  {second.score} đ · {formatCompactMs(second.totalTimeMs)}
+                <div className="text-xs md:text-sm font-mono font-extrabold text-[#FFFFFF] tabular-nums">
+                  {second.score} đ
                 </div>
-                {(second.maxStreak ?? 0) >= 2 && (
-                  <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#FDE047]">
-                    <Flame className="w-3 h-3" /> Max Streak x{second.maxStreak}
-                  </div>
-                )}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono font-bold text-[#E2E8F0] tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#94A3B8]" />
+                    {formatCompactMs(second.totalTimeMs)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#FDE047]">
+                    <Flame className="w-3 h-3" />
+                    Streak x{second.maxStreak ?? 0}
+                  </span>
+                </div>
                 <div className="mt-3 w-full h-24 md:h-32 rounded-t-2xl bg-gradient-to-b from-[#F1F5F9] via-[#CBD5E1] to-[#64748B] border-t-4 border-white/90 shadow-lg flex flex-col items-center justify-center">
                   <span className="font-display text-3xl md:text-4xl font-extrabold text-[#1E293B]">
                     #2
@@ -249,14 +256,19 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                 <div className="font-display font-extrabold text-base md:text-2xl text-[#FEF08A] truncate max-w-full drop-shadow">
                   {first.name}
                 </div>
-                <div className="text-xs md:text-sm font-mono font-extrabold text-white tabular-nums">
-                  {first.score} đ · {formatCompactMs(first.totalTimeMs)}
+                <div className="text-sm md:text-base font-mono font-extrabold text-white tabular-nums">
+                  {first.score} đ
                 </div>
-                {(first.maxStreak ?? 0) >= 2 && (
-                  <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono font-bold text-[#FDE047]">
-                    <Flame className="w-3.5 h-3.5" /> Max Streak x{first.maxStreak}
-                  </div>
-                )}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-xs font-mono font-bold text-[#D1FAE5] tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-[#FEF08A]" />
+                    {formatCompactMs(first.totalTimeMs)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#FDE047]">
+                    <Flame className="w-3.5 h-3.5" />
+                    Streak x{first.maxStreak ?? 0}
+                  </span>
+                </div>
 
                 <div className="mt-3 w-full h-36 md:h-44 rounded-t-2xl bg-gradient-to-b from-[#FEF08A] via-[#F59E0B] to-[#92400E] border-t-4 border-[#FEF9C3] shadow-2xl flex flex-col items-center justify-center relative overflow-hidden">
                   <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-streak-shimmer" />
@@ -289,14 +301,19 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                 <div className="font-display font-extrabold text-sm md:text-lg text-white truncate max-w-full">
                   {third.name}
                 </div>
-                <div className="text-xs font-mono font-bold text-[#FED7AA] tabular-nums">
-                  {third.score} đ · {formatCompactMs(third.totalTimeMs)}
+                <div className="text-xs md:text-sm font-mono font-extrabold text-white tabular-nums">
+                  {third.score} đ
                 </div>
-                {(third.maxStreak ?? 0) >= 2 && (
-                  <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#FDE047]">
-                    <Flame className="w-3 h-3" /> Max Streak x{third.maxStreak}
-                  </div>
-                )}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono font-bold text-[#FED7AA] tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#FDBA74]" />
+                    {formatCompactMs(third.totalTimeMs)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#FDE047]">
+                    <Flame className="w-3 h-3" />
+                    Streak x{third.maxStreak ?? 0}
+                  </span>
+                </div>
                 <div className="mt-3 w-full h-20 md:h-24 rounded-t-2xl bg-gradient-to-b from-[#FED7AA] via-[#D97706] to-[#78350F] border-t-4 border-[#FFEDD5]/90 shadow-lg flex flex-col items-center justify-center">
                   <span className="font-display text-2xl md:text-3xl font-extrabold text-[#451A03]">
                     #3
@@ -365,7 +382,7 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                 <th className="py-3 px-4">Nhân sự</th>
                 <th className="py-3 px-4">Tiến độ</th>
                 <th className="py-3 px-4 text-center">Win Streak</th>
-                <th className="py-3 px-4 text-right">Thời gian (ms)</th>
+                <th className="py-3 px-4 text-right">Tổng thời gian</th>
                 <th className="py-3 px-4 text-right">Tổng điểm</th>
               </tr>
             </thead>
@@ -411,11 +428,16 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                         🔥 x{p.maxStreak}
                       </span>
                     ) : (
-                      <span className="text-[#94A3B8]">—</span>
+                      <span className="text-[#4B5E44]">x{p.maxStreak ?? 0}</span>
                     )}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#4B5E44]">
-                    {p.totalTimeMs.toLocaleString('vi-VN')} ms
+                  <td className="py-3 px-4 text-right font-mono tabular-nums">
+                    <div className="text-xs font-bold text-[#142912]">
+                      {formatCompactMs(p.totalTimeMs)}
+                    </div>
+                    <div className="text-[11px] text-[#6B7B65]">
+                      {p.totalTimeMs.toLocaleString('vi-VN')} ms
+                    </div>
                   </td>
                   <td className="py-3 px-4 text-right font-mono font-extrabold tabular-nums text-[#166534]">
                     {p.score}

@@ -59,58 +59,58 @@ export const WinStreakBar: React.FC<WinStreakBarProps> = ({
   return (
     <div
       key={`streak-${safeStreak}`}
-      className={`rounded-2xl border-2 ${tier.border} bg-gradient-to-r ${tier.bg} px-3.5 py-2.5 shadow-sm transition-all ${
+      className={`rounded-2xl border-2 ${tier.border} bg-gradient-to-r ${tier.bg} px-3 py-1.5 sm:px-3.5 sm:py-2.5 shadow-sm transition-all ${
         safeStreak > 0 ? 'animate-streak-pop' : ''
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`w-8 h-8 rounded-xl bg-gradient-to-br ${tier.badgeBg} text-white flex items-center justify-center shadow-sm ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br ${tier.badgeBg} text-white flex items-center justify-center shadow-sm shrink-0 ${
               safeStreak >= 2 ? 'animate-flame-pulse' : ''
             }`}
           >
             {safeStreak >= 4 ? (
-              <Zap className="w-4 h-4 fill-current" />
+              <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
             ) : (
-              <Flame className="w-4 h-4 fill-current" />
+              <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
             )}
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className={`font-display text-sm font-extrabold ${tier.textColor}`}>
+              <span className={`font-display text-xs sm:text-sm font-extrabold truncate ${tier.textColor}`}>
                 {tier.label}
               </span>
-              <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-lg bg-white/90 border border-black/10 text-[#142912] tabular-nums">
+              <span className="font-mono text-[11px] sm:text-xs font-extrabold px-1.5 sm:px-2 py-0.5 rounded-lg bg-white/90 border border-black/10 text-[#142912] tabular-nums shrink-0">
                 x{safeStreak}
               </span>
             </div>
-            <div className="text-[11px] font-bold text-[#4B5E44]">
+            <div className="text-[10px] sm:text-[11px] font-bold text-[#4B5E44] truncate">
               {safeStreak >= 2 ? (
                 <span>
-                  Đang cộng thêm <strong className="text-[#D97706]">+{currentBonus}đ</strong> · Đúng tiếp:{' '}
+                  Đang cộng <strong className="text-[#D97706]">+{currentBonus}đ</strong> · Tiếp:{' '}
                   <strong className="text-[#166534]">+{nextBonus}đ</strong>
                 </span>
               ) : safeStreak === 1 ? (
                 <span>
-                  Trả lời đúng câu tiếp theo để kích hoạt thưởng <strong className="text-[#166534]">+{nextBonus}đ</strong>
+                  Đúng tiếp kích hoạt thưởng <strong className="text-[#166534]">+{nextBonus}đ</strong>
                 </span>
               ) : (
-                <span>Trả lời đúng liên tiếp để nhân điểm thưởng (+20đ → +120đ/câu)</span>
+                <span>Đúng liên tiếp cộng thưởng (+20đ → +120đ/câu)</span>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {lastBonusEarned > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#FBBF24] text-white font-mono text-xs font-extrabold shadow-sm animate-bounce">
-              <Sparkles className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#FBBF24] text-white font-mono text-[11px] sm:text-xs font-extrabold shadow-sm animate-bounce">
+              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               +{lastBonusEarned}đ
             </span>
           )}
           {maxStreak >= 2 && (
-            <span className="text-[11px] font-mono font-bold text-[#4B5E44] bg-white/80 px-2 py-1 rounded-lg border border-black/5 tabular-nums">
+            <span className="text-[10px] sm:text-[11px] font-mono font-bold text-[#4B5E44] bg-white/80 px-1.5 sm:px-2 py-0.5 rounded-lg border border-black/5 tabular-nums">
               Kỷ lục: x{maxStreak}
             </span>
           )}
@@ -118,7 +118,7 @@ export const WinStreakBar: React.FC<WinStreakBarProps> = ({
       </div>
 
       {/* Animated Progress Bar + Step Milestones */}
-      <div className="relative h-3.5 w-full rounded-full bg-white/90 border border-black/10 overflow-hidden">
+      <div className="relative h-2.5 sm:h-3.5 w-full rounded-full bg-white/90 border border-black/10 overflow-hidden">
         <div
           className={`relative h-full rounded-full bg-gradient-to-r ${tier.barGradient} transition-all duration-500 ease-out overflow-hidden`}
           style={{ width: `${Math.max(safeStreak > 0 ? 14 : 0, fillPercent)}%` }}
