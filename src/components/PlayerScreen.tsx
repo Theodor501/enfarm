@@ -10,9 +10,9 @@ import {
   Lock,
   PlusCircle,
   ShieldAlert,
+  ShieldCheck,
   Shirt,
   Sparkles,
-  Trophy,
   Zap,
 } from 'lucide-react';
 import { OUTFITS } from '../data/outfits';
@@ -44,6 +44,7 @@ import { soundFx } from '../utils/soundFx';
 import { ChibiAvatar, ChibiBossIcon, FullBodyRunnerChibi } from './ChibiAvatars';
 import { BattleArena, BattleOutcome } from './DurianEnemies';
 import { FirebaseNoticeBanner } from './FirebaseNoticeBanner';
+import { GlassScorePanel } from './GlassScorePanel';
 import { PodiumView } from './PodiumView';
 import { WaitingOrchardScene } from './WaitingOrchardScene';
 import { WinStreakBar } from './WinStreakBar';
@@ -757,8 +758,24 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     [room, me, revealState, lastFeedback, isSolo]
   );
 
+  const triggerTabAwayRef = useRef(triggerTabAwayPenalty);
+  triggerTabAwayRef.current = triggerTabAwayPenalty;
+
+  const currentQuestionRef = useRef<QuestionItem | null>(currentQuestion);
+  currentQuestionRef.current = currentQuestion;
+
+  const isRevealActive = Boolean(revealState);
+  const isFeedbackActive = Boolean(lastFeedback);
+
   useEffect(() => {
-    if (!room || !me || room.phase !== 'playing' || me.status !== 'playing' || !currentQuestion || revealState || lastFeedback) {
+    if (
+      !room ||
+      room.phase !== 'playing' ||
+      me?.status !== 'playing' ||
+      !currentQuestion?.id ||
+      isRevealActive ||
+      isFeedbackActive
+    ) {
       if (awayTimerRef.current) {
         window.clearTimeout(awayTimerRef.current);
         awayTimerRef.current = null;
@@ -767,35 +784,47 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       return;
     }
 
-    const qSnapshot = currentQuestion;
+    let watchdogInterval: number | null = null;
 
     const clearAwayState = () => {
       if (awayTimerRef.current) {
         window.clearTimeout(awayTimerRef.current);
         awayTimerRef.current = null;
       }
+      if (watchdogInterval !== null) {
+        window.clearInterval(watchdogInterval);
+        watchdogInterval = null;
+      }
       awayStartedAtRef.current = null;
+    };
+
+    const fireIfElapsed = () => {
+      const started = awayStartedAtRef.current;
+      const q = currentQuestionRef.current;
+      if (started === null || !q) return;
+      const elapsed = Date.now() - started;
+      if (elapsed >= TAB_AWAY_THRESHOLD_MS) {
+        clearAwayState();
+        triggerTabAwayRef.current(q, elapsed);
+      }
     };
 
     const startAwayTracking = () => {
       if (awayStartedAtRef.current !== null) return;
       awayStartedAtRef.current = Date.now();
-      awayTimerRef.current = window.setTimeout(() => {
-        const started = awayStartedAtRef.current;
-        if (started !== null) {
-          const elapsed = Date.now() - started;
-          clearAwayState();
-          triggerTabAwayPenalty(qSnapshot, elapsed);
-        }
-      }, TAB_AWAY_THRESHOLD_MS);
+      awayTimerRef.current = window.setTimeout(fireIfElapsed, TAB_AWAY_THRESHOLD_MS);
+      if (watchdogInterval === null) {
+        watchdogInterval = window.setInterval(fireIfElapsed, 500);
+      }
     };
 
     const finishAwayTrackingIfReturned = () => {
       if (awayStartedAtRef.current === null) return;
       const elapsed = Date.now() - awayStartedAtRef.current;
+      const q = currentQuestionRef.current;
       clearAwayState();
-      if (elapsed >= TAB_AWAY_THRESHOLD_MS) {
-        triggerTabAwayPenalty(qSnapshot, elapsed);
+      if (elapsed >= TAB_AWAY_THRESHOLD_MS && q) {
+        triggerTabAwayRef.current(q, elapsed);
       }
     };
 
@@ -817,6 +846,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       }
     };
 
+    if (document.visibilityState === 'hidden' || (typeof document.hasFocus === 'function' && !document.hasFocus())) {
+      startAwayTracking();
+    }
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('focus', onWindowFocus);
@@ -827,7 +860,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
     };
-  }, [room?.phase, me?.status, currentQuestion?.id, revealState, lastFeedback, triggerTabAwayPenalty]);
+  }, [room?.phase, me?.status, currentQuestion?.id, isRevealActive, isFeedbackActive]);
 
   // =========================================================================
   // RENDER 1: DISQUALIFIED HARD LOCK
@@ -1246,7 +1279,14 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               </div>
               <div className="text-[11px] font-mono font-bold text-[#166534] tabular-nums flex items-center gap-1.5 flex-wrap">
                 <span>
-                  Câu {qNumber}/{room.questions.length} · {me.score} đ · #{myRank}
+                  Câu {qNumber}/{room.questions.length} · {me.score} đ
+                </span>
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-sans text-[10px] font-bold"
+                  title="Rời màn hình quá 3 giây khi đang trả lời sẽ bị cảnh cáo & tính 0đ"
+                >
+                  <ShieldCheck className="w-3 h-3 text-amber-600" />
+                  <span>Chống tab &gt;3s</span>
                 </span>
                 {(me.cheatWarnings ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-extrabold">
@@ -1350,49 +1390,15 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div
-                className={`inline-flex items-center gap-2 text-lg font-extrabold ${
-                  lastFeedback.record.cheated
-                    ? 'text-red-600'
-                    : lastFeedback.record.pointsEarned > 0
-                    ? 'text-[#16A34A]'
-                    : 'text-slate-600'
-                }`}
-              >
-                <Trophy className="w-5 h-5" />
-              <span>
-                {lastFeedback.record.cheated
-                  ? '0 điểm (Vi phạm rời màn hình > 3s)'
-                  : lastFeedback.record.pointsEarned > 0
-                  ? `+${lastFeedback.record.pointsEarned} điểm!`
-                  : '0 điểm — Chưa chính xác'}
-              </span>
-                {(lastFeedback.record.streakBonus ?? 0) > 0 && (
-                  <span className="text-xs font-mono font-extrabold px-2 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]">
-                    +{lastFeedback.record.streakBonus}đ Win Streak x{lastFeedback.record.streakAfter}
-                  </span>
-                )}
-              </div>
-              <span className="font-mono text-xs font-bold text-[#4B5E44] tabular-nums">
-                {lastFeedback.record.timeTakenMs.toLocaleString('vi-VN')} ms
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 bg-[#F4FBF2] border border-[#BBF7D0] rounded-2xl p-3.5 text-center">
-              <div>
-                <div className="text-[11px] font-bold text-[#4B5E44]">Tổng điểm</div>
-                <div className="font-mono text-2xl font-extrabold text-[#166534] tabular-nums">
-                  {me.score}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-bold text-[#4B5E44]">Thứ hạng</div>
-                <div className="font-mono text-2xl font-extrabold text-[#D97706] tabular-nums">
-                  #{myRank}/{rankedPlayers.length}
-                </div>
-              </div>
-            </div>
+            <GlassScorePanel
+              totalScore={me.score}
+              pointsEarned={lastFeedback.record.pointsEarned}
+              timeTakenMs={lastFeedback.record.timeTakenMs}
+              cheated={lastFeedback.record.cheated}
+              streakAfter={lastFeedback.record.streakAfter}
+              streakBonus={lastFeedback.record.streakBonus}
+              bossDefeated={lastFeedback.record.bossDefeated}
+            />
 
             <div className="bg-gradient-to-br from-[#ECFDF5] to-[#F0FDF4] border border-[#86EFAC] rounded-2xl p-4 space-y-1.5">
               <div className="text-xs font-extrabold text-[#166534] flex items-center gap-1.5">
