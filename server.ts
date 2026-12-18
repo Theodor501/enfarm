@@ -377,13 +377,23 @@ async function startServer() {
           const player = room.players[playerId];
           if (!player || player.status === 'disqualified' || room.phase !== 'playing') return;
 
+          const qIdx = room.questions.findIndex((q) => q.id === questionId);
+          const question = qIdx >= 0 ? room.questions[qIdx] : undefined;
+          if (!question) return;
+
           if (player.answers.some((a) => a.questionId === questionId)) {
+            const minNext = Math.min(room.questions.length, Math.max(player.answers.length, qIdx + 1));
+            if (player.currentQuestionIndex < minNext) {
+              player.currentQuestionIndex = minNext;
+              if (minNext >= room.questions.length && player.status === 'playing') {
+                player.status = 'finished';
+              }
+              broadcastRoom(pin);
+              return;
+            }
             sendJson(ws, { type: 'room:state', room });
             return;
           }
-
-          const question = room.questions.find((q) => q.id === questionId);
-          if (!question) return;
 
           const base = cheated
             ? { pointsEarned: 0, isCorrect: false }
@@ -453,7 +463,7 @@ async function startServer() {
           const pin = String(data.pin || '').trim();
           const playerId = String(data.playerId || '').trim();
           const questionId = String(data.questionId || '').trim();
-          const durationMs = Math.max(1000, Math.round(Number(data.durationMs) || 3000));
+          const durationMs = Math.max(1000, Math.round(Number(data.durationMs) || 10000));
 
           const room = rooms.get(pin);
           if (!room) return;
@@ -496,7 +506,7 @@ async function startServer() {
           const isDisq = player.cheatWarnings > 2;
           if (isDisq) {
             player.status = 'disqualified';
-            player.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
+            player.disqualifyReason = `Rời màn hình quá 10 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
           } else if (player.currentQuestionIndex >= room.questions.length) {
             player.status = 'finished';
           }
@@ -513,7 +523,7 @@ async function startServer() {
               reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
               message: isDisq
                 ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${player.cheatWarnings}/2).`
-                : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
+                : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 10s) → 0 điểm câu này.`,
               timestamp: Date.now(),
               severity: isDisq ? 'critical' : 'warning',
             },

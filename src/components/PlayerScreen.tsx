@@ -177,6 +177,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const awayStartedAtRef = useRef<number | null>(null);
   const awayTimerRef = useRef<number | null>(null);
   const penalizedQuestionsRef = useRef<Set<string>>(new Set());
+  const localFloorIndexRef = useRef<number>(0);
+  const localAnsweredIdsRef = useRef<Set<string>>(new Set());
+  const localPendingAnswersRef = useRef<Map<string, PlayerAnswerRecord>>(new Map());
+  const myPlayerIdRef = useRef<string | null>(myPlayerId);
+  myPlayerIdRef.current = myPlayerId;
 
   useEffect(() => {
     if (isSolo) return;
@@ -184,7 +189,94 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     syncRef.current = client;
 
     const unsubRoom = client.onRoomState((nextRoom) => {
-      setRoom(nextRoom);
+      if (nextRoom.phase === 'lobby') {
+        localFloorIndexRef.current = 0;
+        localAnsweredIdsRef.current.clear();
+        localPendingAnswersRef.current.clear();
+        penalizedQuestionsRef.current.clear();
+        setRoom(nextRoom);
+        setJoining(false);
+        return;
+      }
+
+      const pid = myPlayerIdRef.current;
+      const serverMe = pid ? nextRoom.players[pid] : undefined;
+      if (!pid || !serverMe) {
+        setRoom(nextRoom);
+        setJoining(false);
+        return;
+      }
+
+      // Prune pending optimistic answers once confirmed by server
+      const serverAnswerIds = new Set(serverMe.answers.map((a) => a.questionId));
+      for (const qId of Array.from(localPendingAnswersRef.current.keys())) {
+        if (serverAnswerIds.has(qId)) {
+          localPendingAnswersRef.current.delete(qId);
+        }
+      }
+
+      const pendingList = Array.from(localPendingAnswersRef.current.values());
+      const mergedAnswers =
+        pendingList.length > 0 ? [...serverMe.answers, ...pendingList] : serverMe.answers;
+      const pendingScoreDelta = pendingList.reduce((sum, a) => sum + (a.pointsEarned || 0), 0);
+      const pendingTimeDelta = pendingList.reduce((sum, a) => sum + (a.timeTakenMs || 0), 0);
+      const pendingBossDelta = pendingList.reduce(
+        (sum, a) => sum + (a.bossDefeated ? 1 : 0),
+        0
+      );
+
+      const lastPending = pendingList.length > 0 ? pendingList[pendingList.length - 1] : null;
+      const mergedIndex = Math.min(
+        nextRoom.questions.length,
+        Math.max(
+          serverMe.currentQuestionIndex,
+          mergedAnswers.length,
+          localFloorIndexRef.current
+        )
+      );
+
+      const mergedStreak = lastPending
+        ? lastPending.streakAfter ?? 0
+        : serverMe.streak ?? 0;
+      const mergedMaxStreak = Math.max(
+        serverMe.maxStreak ?? 0,
+        mergedStreak,
+        ...pendingList.map((a) => a.streakAfter ?? 0)
+      );
+
+      const mergedPowerUps = { ...serverMe.powerUps };
+      for (const p of pendingList) {
+        if (p.bossDefeated && p.bossRandomReward) {
+          mergedPowerUps.bonus_points += 1;
+          mergedPowerUps[p.bossRandomReward] += 1;
+        }
+      }
+
+      const mergedStatus: PlayerState['status'] =
+        serverMe.status === 'disqualified'
+          ? 'disqualified'
+          : mergedIndex >= nextRoom.questions.length && nextRoom.questions.length > 0
+          ? 'finished'
+          : serverMe.status;
+
+      setRoom({
+        ...nextRoom,
+        players: {
+          ...nextRoom.players,
+          [pid]: {
+            ...serverMe,
+            score: serverMe.score + pendingScoreDelta,
+            totalTimeMs: serverMe.totalTimeMs + pendingTimeDelta,
+            bossesDefeated: serverMe.bossesDefeated + pendingBossDelta,
+            answers: mergedAnswers,
+            currentQuestionIndex: mergedIndex,
+            streak: mergedStreak,
+            maxStreak: mergedMaxStreak,
+            powerUps: mergedPowerUps,
+            status: mergedStatus,
+          },
+        },
+      });
       setJoining(false);
     });
 
@@ -311,7 +403,18 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     if (!room || !me || room.phase !== 'playing') return null;
     if (me.status !== 'playing') return null;
     if (lastFeedback || revealState) return null;
-    return room.questions[me.currentQuestionIndex] || null;
+    const answeredIds = new Set<string>([
+      ...me.answers.map((a) => a.questionId),
+      ...Array.from(localAnsweredIdsRef.current),
+    ]);
+    const startIdx = Math.max(me.currentQuestionIndex, localFloorIndexRef.current);
+    for (let i = startIdx; i < room.questions.length; i++) {
+      const candidate = room.questions[i];
+      if (candidate && !answeredIds.has(candidate.id)) {
+        return candidate;
+      }
+    }
+    return null;
   }, [room, me, lastFeedback, revealState]);
 
   const activeQuestionForOptions = revealState?.question || currentQuestion;
@@ -448,6 +551,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     });
 
     penalizedQuestionsRef.current.clear();
+    localFloorIndexRef.current = 0;
+    localAnsweredIdsRef.current.clear();
+    localPendingAnswersRef.current.clear();
     setCheatBanner(null);
     setMyPlayerId(soloId);
     setRoom({
@@ -601,39 +707,72 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       };
 
       const isGoodOutcome = !forcedCheated && finalPoints > 0;
+      const currentQIdx = room.questions.findIndex((q) => q.id === currentQuestion.id);
+      const nextFloor = Math.min(
+        room.questions.length,
+        Math.max(localFloorIndexRef.current, (currentQIdx >= 0 ? currentQIdx : me.currentQuestionIndex) + 1)
+      );
 
-      // Record immediately on server / local room
-      if (isSolo) {
-        setRoom((prev) => {
-          if (!prev) return prev;
-          const cur = prev.players[me.id];
-          if (!cur) return prev;
-          const nextIdx = cur.currentQuestionIndex + 1;
-          const nextPowerUps = { ...cur.powerUps };
-          if (bossDefeated && bossRandomReward) {
-            nextPowerUps.bonus_points += 1;
-            nextPowerUps[bossRandomReward] += 1;
-          }
+      localFloorIndexRef.current = nextFloor;
+      localAnsweredIdsRef.current.add(currentQuestion.id);
+      if (!isSolo) {
+        localPendingAnswersRef.current.set(currentQuestion.id, record);
+      }
+
+      // Optimistic immediate state update for BOTH Solo & Multiplayer so UI never lags or loops
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const cur = prev.players[me.id];
+        if (!cur) return prev;
+        if (cur.answers.some((a) => a.questionId === currentQuestion.id)) {
+          const repairedIdx = Math.min(
+            prev.questions.length,
+            Math.max(cur.currentQuestionIndex, nextFloor)
+          );
+          if (repairedIdx === cur.currentQuestionIndex) return prev;
           return {
             ...prev,
             players: {
               ...prev.players,
               [me.id]: {
                 ...cur,
-                score: cur.score + finalPoints,
-                totalTimeMs: cur.totalTimeMs + elapsedMs,
-                currentQuestionIndex: nextIdx,
-                status: nextIdx >= prev.questions.length ? 'finished' : 'playing',
-                answers: [...cur.answers, record],
-                bossesDefeated: cur.bossesDefeated + (bossDefeated ? 1 : 0),
-                powerUps: nextPowerUps,
-                streak: nextStreak,
-                maxStreak: Math.max(cur.maxStreak ?? 0, nextStreak),
+                currentQuestionIndex: repairedIdx,
+                status: repairedIdx >= prev.questions.length ? 'finished' : cur.status,
               },
             },
           };
-        });
-      } else {
+        }
+
+        const nextIdx = Math.min(
+          prev.questions.length,
+          Math.max(cur.answers.length + 1, nextFloor)
+        );
+        const nextPowerUps = { ...cur.powerUps };
+        if (bossDefeated && bossRandomReward) {
+          nextPowerUps.bonus_points += 1;
+          nextPowerUps[bossRandomReward] += 1;
+        }
+        return {
+          ...prev,
+          players: {
+            ...prev.players,
+            [me.id]: {
+              ...cur,
+              score: cur.score + finalPoints,
+              totalTimeMs: cur.totalTimeMs + elapsedMs,
+              currentQuestionIndex: nextIdx,
+              status: nextIdx >= prev.questions.length ? 'finished' : 'playing',
+              answers: [...cur.answers, record],
+              bossesDefeated: cur.bossesDefeated + (bossDefeated ? 1 : 0),
+              powerUps: nextPowerUps,
+              streak: nextStreak,
+              maxStreak: Math.max(cur.maxStreak ?? 0, nextStreak),
+            },
+          },
+        };
+      });
+
+      if (!isSolo) {
         syncRef.current?.submitAnswer({
           pin: room.pin,
           playerId: me.id,
@@ -642,6 +781,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           timeTakenMs: elapsedMs,
           cheated: forcedCheated,
           usedPowerUp: activeScorePowerUp,
+          question: currentQuestion,
+          questionIndex: currentQIdx,
+          totalQuestions: room.questions.length,
         });
       }
 
@@ -680,8 +822,8 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     return () => window.clearInterval(interval);
   }, [currentQuestion?.id, revealState, submitAnswer]);
 
-  // Anti-cheat: Rời tab / rời màn hình > 3 giây khi đang trả lời câu hỏi -> Cảnh cáo & 0 điểm câu này
-  const TAB_AWAY_THRESHOLD_MS = 3000;
+  // Anti-cheat: Rời tab / rời màn hình > 10 giây khi đang trả lời câu hỏi -> Cảnh cáo & 0 điểm câu này
+  const TAB_AWAY_THRESHOLD_MS = 10000;
 
   const triggerTabAwayPenalty = useCallback(
     (question: QuestionItem, durationMs: number) => {
@@ -706,52 +848,69 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         streakBonus: 0,
       };
 
-      if (isSolo) {
-        setRoom((prev) => {
-          if (!prev) return prev;
-          const cur = prev.players[me.id];
-          if (!cur || cur.status === 'disqualified') return prev;
-          if (cur.answers.some((a) => a.questionId === question.id)) return prev;
+      const qIdx = room.questions.findIndex((q) => q.id === question.id);
+      const nextFloor = Math.min(
+        room.questions.length,
+        Math.max(localFloorIndexRef.current, (qIdx >= 0 ? qIdx : me.currentQuestionIndex) + 1)
+      );
+      localFloorIndexRef.current = nextFloor;
+      localAnsweredIdsRef.current.add(question.id);
+      if (!isSolo) {
+        localPendingAnswersRef.current.set(question.id, record);
+      }
 
-          const warnings = (cur.cheatWarnings ?? 0) + 1;
-          const nextIdx = Math.min(prev.questions.length, cur.answers.length + 1);
-          const isDisq = warnings > 2;
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const cur = prev.players[me.id];
+        if (!cur || cur.status === 'disqualified') return prev;
+        if (cur.answers.some((a) => a.questionId === question.id)) return prev;
 
-          return {
-            ...prev,
-            players: {
-              ...prev.players,
-              [me.id]: {
-                ...cur,
-                cheatWarnings: warnings,
-                violations: warnings,
-                streak: 0,
-                totalTimeMs: cur.totalTimeMs + penaltyMs,
-                currentQuestionIndex: nextIdx,
-                answers: [...cur.answers, record],
-                status: isDisq
-                  ? 'disqualified'
-                  : nextIdx >= prev.questions.length
-                  ? 'finished'
-                  : 'playing',
-                disqualifyReason: isDisq
-                  ? `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${warnings}).`
-                  : cur.disqualifyReason,
-              },
+        const warnings = (cur.cheatWarnings ?? 0) + 1;
+        const nextIdx = Math.min(
+          prev.questions.length,
+          Math.max(cur.answers.length + 1, nextFloor)
+        );
+        const isDisq = warnings > 2;
+
+        return {
+          ...prev,
+          players: {
+            ...prev.players,
+            [me.id]: {
+              ...cur,
+              cheatWarnings: warnings,
+              violations: warnings,
+              streak: 0,
+              totalTimeMs: cur.totalTimeMs + penaltyMs,
+              currentQuestionIndex: nextIdx,
+              answers: [...cur.answers, record],
+              status: isDisq
+                ? 'disqualified'
+                : nextIdx >= prev.questions.length
+                ? 'finished'
+                : 'playing',
+              disqualifyReason: isDisq
+                ? `Rời màn hình quá 10 giây nhiều hơn 2 lần (lần thứ ${warnings}).`
+                : cur.disqualifyReason,
             },
-          };
-        });
-      } else {
+          },
+        };
+      });
+
+      if (!isSolo) {
         syncRef.current?.reportCheatEvent({
           pin: room.pin,
           playerId: me.id,
           questionId: question.id,
           durationMs: safeDurationMs,
+          question,
+          questionIndex: qIdx,
+          totalQuestions: room.questions.length,
         });
       }
 
       setCheatBanner(
-        `Cảnh cáo gian lận (${Math.min(nextWarnings, 2)}/2): Bạn đã rời màn hình ${(safeDurationMs / 1000).toFixed(1)}s (> 3s). Câu này bị tính 0 điểm và mất chuỗi Win Streak!`
+        `Cảnh cáo gian lận (${Math.min(nextWarnings, 2)}/2): Bạn đã rời màn hình ${(safeDurationMs / 1000).toFixed(1)}s (> 10s). Câu này bị tính 0 điểm và mất chuỗi Win Streak!`
       );
       setLastFeedback({ question, record });
     },
@@ -1047,7 +1206,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Chống gian lận: Rời màn hình quá <strong>3 giây</strong> khi đang trả lời sẽ bị cảnh cáo &amp; tính <strong>0đ</strong> câu đó (quá 2 lần bị loại).
+                Chống gian lận: Rời màn hình quá <strong>10 giây</strong> khi đang trả lời sẽ bị cảnh cáo &amp; tính <strong>0đ</strong> câu đó (quá 2 lần bị loại).
               </span>
             </div>
 
@@ -1143,7 +1302,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   // =========================================================================
   // RENDER 4: FINISHED / PODIUM
   // =========================================================================
-  if (room.phase === 'finished' || me.status === 'finished') {
+  if (
+    room.phase === 'finished' ||
+    me.status === 'finished' ||
+    (room.phase === 'playing' && !revealState && !lastFeedback && me.status === 'playing' && !currentQuestion)
+  ) {
     return (
       <div className="min-h-dvh bg-enfarm-pattern flex flex-col">
         <header className="bg-white border-b border-[#BBF7D0] px-4 py-3 flex items-center justify-between">
@@ -1215,11 +1378,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     room.questions[0];
 
   const station = MAP_STATIONS[activeQ.mapIndex] || MAP_STATIONS[0];
-  const displayQuestionIdx = revealState
-    ? Math.max(0, me.currentQuestionIndex - 1)
-    : lastFeedback
-    ? Math.max(0, me.currentQuestionIndex - 1)
-    : me.currentQuestionIndex;
+  const matchedActiveIdx = room.questions.findIndex((q) => q.id === activeQ.id);
+  const displayQuestionIdx =
+    matchedActiveIdx >= 0
+      ? matchedActiveIdx
+      : revealState || lastFeedback
+      ? Math.max(0, me.currentQuestionIndex - 1)
+      : me.currentQuestionIndex;
   const qNumber = Math.min(room.questions.length, displayQuestionIdx + 1);
   const isBossQuestion = activeQ.type === 'boss';
 
@@ -1283,10 +1448,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 </span>
                 <span
                   className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-sans text-[10px] font-bold"
-                  title="Rời màn hình quá 3 giây khi đang trả lời sẽ bị cảnh cáo & tính 0đ"
+                  title="Rời màn hình quá 10 giây khi đang trả lời sẽ bị cảnh cáo & tính 0đ"
                 >
                   <ShieldCheck className="w-3 h-3 text-amber-600" />
-                  <span>Chống tab &gt;3s</span>
+                  <span>Chống tab &gt;10s</span>
                 </span>
                 {(me.cheatWarnings ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-extrabold">

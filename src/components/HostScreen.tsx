@@ -533,13 +533,13 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
 
               {/* Right Column: Anti-Cheat Monitor + Win Streak & Boss Highlights */}
               <div className="lg:col-span-4 space-y-6">
-                {/* Anti-Cheat Monitor (> 3s Tab Switch) */}
+                {/* Anti-Cheat Monitor (> 10s Tab Switch) */}
                 <div className="bg-white border border-[#DCE7D2] rounded-2xl overflow-hidden">
                   <div className="px-5 py-3.5 border-b border-[#E2EBD9] flex items-center justify-between bg-gradient-to-r from-[#FEF2F2] to-white">
                     <div className="flex items-center gap-2">
                       <ShieldAlert className="w-5 h-5 text-red-600" />
                       <h3 className="text-sm font-extrabold text-[#1D2B19]">
-                        Chống gian lận (Rời tab &gt; 3s)
+                        Chống gian lận (Rời tab &gt; 10s)
                       </h3>
                     </div>
                     <span className="font-mono text-xs font-bold text-red-600 tabular-nums">
@@ -550,7 +550,7 @@ export const HostScreen: React.FC<HostScreenProps> = ({ onBackHome }) => {
                   <div className="p-3.5 space-y-2 max-h-[240px] overflow-y-auto">
                     {room.cheatLogs.length === 0 ? (
                       <div className="py-5 text-center text-xs text-[#4B5E44]">
-                        Chưa ghi nhận trường hợp rời màn hình quá 3 giây.
+                        Chưa ghi nhận trường hợp rời màn hình quá 10 giây.
                       </div>
                     ) : (
                       room.cheatLogs.map((log) => (

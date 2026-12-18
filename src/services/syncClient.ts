@@ -172,6 +172,7 @@ export class GameSyncClient {
   private activeTransport: SyncTransportMode = 'websocket';
   private wsFailed = false;
   private pendingMessages: string[] = [];
+  private cachedQuestionsByPin = new Map<string, QuestionItem[]>();
 
   constructor() {
     this.initBroadcastChannel();
@@ -213,6 +214,9 @@ export class GameSyncClient {
   }
 
   private emitRoom(room: RoomState) {
+    if (room.questions && room.questions.length > 0) {
+      this.cachedQuestionsByPin.set(room.pin, room.questions);
+    }
     saveLocalRoomSnapshot(room);
     this.roomListeners.forEach((cb) => cb(room));
   }
@@ -472,7 +476,7 @@ export class GameSyncClient {
     if (type === 'local:cheat_event') {
       const playerId = String(msg.playerId || '');
       const questionId = String(msg.questionId || '');
-      const durationMs = Math.round(Number(msg.durationMs) || 3000);
+      const durationMs = Math.round(Number(msg.durationMs) || 10000);
 
       const player = room.players[playerId];
       if (!player || player.status === 'disqualified') return;
@@ -509,7 +513,7 @@ export class GameSyncClient {
       const isDisq = player.cheatWarnings > 2;
       if (isDisq) {
         player.status = 'disqualified';
-        player.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
+        player.disqualifyReason = `Rời màn hình quá 10 giây nhiều hơn 2 lần (lần thứ ${player.cheatWarnings}).`;
       } else if (player.currentQuestionIndex >= room.questions.length) {
         player.status = 'finished';
       }
@@ -525,7 +529,7 @@ export class GameSyncClient {
           reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
           message: isDisq
             ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${player.cheatWarnings}/2).`
-            : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
+            : `Cảnh báo ${player.cheatWarnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 10s) → 0 điểm câu này.`,
           timestamp: Date.now(),
           severity: isDisq ? 'critical' : 'warning',
         },
@@ -1063,6 +1067,38 @@ export class GameSyncClient {
     this.bc?.postMessage({ type: 'local:use_powerup', ...params });
   }
 
+  private async resolveQuestionsForPin(
+    db: Database,
+    pin: string,
+    providedQuestion?: QuestionItem,
+    providedTotalQuestions?: number
+  ): Promise<{ questions: QuestionItem[]; totalQuestions: number }> {
+    const cached = this.cachedQuestionsByPin.get(pin);
+    if (cached && cached.length > 0) {
+      return {
+        questions: cached,
+        totalQuestions: providedTotalQuestions ?? cached.length,
+      };
+    }
+    try {
+      const questionsSnap = await get(ref(db, `rooms/${pin}/questions`));
+      const fetched = toArray<QuestionItem>(questionsSnap.val());
+      if (fetched.length > 0) {
+        this.cachedQuestionsByPin.set(pin, fetched);
+        return {
+          questions: fetched,
+          totalQuestions: providedTotalQuestions ?? fetched.length,
+        };
+      }
+    } catch {
+      // Fallback to provided question below
+    }
+    return {
+      questions: providedQuestion ? [providedQuestion] : [],
+      totalQuestions: providedTotalQuestions ?? 24,
+    };
+  }
+
   async submitAnswer(params: {
     pin: string;
     playerId: string;
@@ -1071,23 +1107,57 @@ export class GameSyncClient {
     timeTakenMs: number;
     cheated?: boolean;
     usedPowerUp?: PowerUpType;
+    question?: QuestionItem;
+    questionIndex?: number;
+    totalQuestions?: number;
   }): Promise<void> {
     const db = this.resolveFirebaseDb();
     if (db) {
-      const questionsSnap = await get(ref(db, `rooms/${params.pin}/questions`));
-      const questions = toArray<QuestionItem>(questionsSnap.val());
-      const question = questions.find((q) => q.id === params.questionId);
+      const { questions, totalQuestions } = await this.resolveQuestionsForPin(
+        db,
+        params.pin,
+        params.question,
+        params.totalQuestions
+      );
+      const foundIdx = questions.findIndex((q) => q.id === params.questionId);
+      const question =
+        params.question || (foundIdx >= 0 ? questions[foundIdx] : undefined);
       if (!question) return;
+
+      const qIdx =
+        typeof params.questionIndex === 'number'
+          ? params.questionIndex
+          : foundIdx;
 
       const safePid = sanitizeRtdbKey(params.playerId);
       const playerRef = ref(db, `rooms/${params.pin}/players/${safePid}`);
       const cheated = Boolean(params.cheated);
       const timeTakenMs = Math.max(50, Math.round(Number(params.timeTakenMs) || 0));
 
-      await runTransaction(playerRef, (current) => {
+      const applyAnswerMutation = (current: Record<string, unknown>) => {
         if (!current || current.status === 'disqualified') return current;
         const answers = toArray<PlayerAnswerRecord>(current.answers);
+        const minExpectedNext = Math.min(
+          totalQuestions,
+          Math.max(
+            answers.length,
+            qIdx >= 0 ? qIdx + 1 : 0
+          )
+        );
+
         if (answers.some((a) => a.questionId === params.questionId)) {
+          // Repair stale index if answer already exists so player is NEVER stuck in a loop
+          if (Number(current.currentQuestionIndex || 0) < minExpectedNext) {
+            current.currentQuestionIndex = minExpectedNext;
+            current.currentMap = Math.min(
+              5,
+              Math.floor(minExpectedNext / Math.max(1, Math.ceil(totalQuestions / 6)))
+            );
+            if (minExpectedNext >= totalQuestions && current.status !== 'disqualified') {
+              current.status = 'finished';
+            }
+            current.lastActiveAt = Date.now();
+          }
           return current;
         }
 
@@ -1105,7 +1175,7 @@ export class GameSyncClient {
         const streakBonus = !cheated && base.isCorrect ? calculateStreakBonus(nextStreak) : 0;
         finalPoints += streakBonus;
 
-        const powerUps = current.powerUps || {
+        const powerUps = (current.powerUps as Record<string, number> | undefined) || {
           fifty_fifty: 1,
           hint: 1,
           score_boost: 1,
@@ -1142,10 +1212,16 @@ export class GameSyncClient {
         });
 
         answers.push(record);
-        const nextIndex = Math.min(questions.length, answers.length);
+        const nextIndex = Math.min(
+          totalQuestions,
+          Math.max(
+            answers.length,
+            qIdx >= 0 ? qIdx + 1 : Number(current.currentQuestionIndex || 0) + 1
+          )
+        );
         const currentMap = Math.min(
           5,
-          Math.floor(nextIndex / Math.max(1, Math.ceil(questions.length / 6)))
+          Math.floor(nextIndex / Math.max(1, Math.ceil(totalQuestions / 6)))
         );
 
         current.answers = answers;
@@ -1157,11 +1233,37 @@ export class GameSyncClient {
         current.currentQuestionIndex = nextIndex;
         current.currentMap = currentMap;
         current.lastActiveAt = Date.now();
-        if (nextIndex >= questions.length && current.status !== 'disqualified') {
+        if (nextIndex >= totalQuestions && current.status !== 'disqualified') {
           current.status = 'finished';
         }
         return current;
-      });
+      };
+
+      // Resilient write: try runTransaction (with retry), then fallback to direct get+update
+      let committed = false;
+      for (let attempt = 0; attempt < 2 && !committed; attempt++) {
+        try {
+          const tx = await runTransaction(playerRef, (current) => {
+            if (!current) return current;
+            return applyAnswerMutation({ ...current });
+          });
+          committed = tx.committed;
+        } catch {
+          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      }
+
+      if (!committed) {
+        try {
+          const snap = await get(playerRef);
+          if (snap.exists()) {
+            const mutated = applyAnswerMutation({ ...(snap.val() as Record<string, unknown>) });
+            await update(playerRef, stripUndefined(mutated));
+          }
+        } catch {
+          // Offline queue or transient error; local optimistic progress keeps player moving
+        }
+      }
       return;
     }
 
@@ -1177,21 +1279,35 @@ export class GameSyncClient {
     playerId: string;
     questionId: string;
     durationMs: number;
+    question?: QuestionItem;
+    questionIndex?: number;
+    totalQuestions?: number;
   }): Promise<void> {
-    const durationMs = Math.max(1000, Math.round(Number(params.durationMs) || 3000));
+    const durationMs = Math.max(1000, Math.round(Number(params.durationMs) || 10000));
     const db = this.resolveFirebaseDb();
 
     if (db) {
-      const questionsSnap = await get(ref(db, `rooms/${params.pin}/questions`));
-      const questions = toArray<QuestionItem>(questionsSnap.val());
-      const question = questions.find((q) => q.id === params.questionId);
+      const { questions, totalQuestions } = await this.resolveQuestionsForPin(
+        db,
+        params.pin,
+        params.question,
+        params.totalQuestions
+      );
+      const foundIdx = questions.findIndex((q) => q.id === params.questionId);
+      const question =
+        params.question || (foundIdx >= 0 ? questions[foundIdx] : undefined);
+      const qIdx =
+        typeof params.questionIndex === 'number'
+          ? params.questionIndex
+          : foundIdx;
+
       const safePid = sanitizeRtdbKey(params.playerId);
       const playerRef = ref(db, `rooms/${params.pin}/players/${safePid}`);
 
       let recordedCheat = false;
       let logEntry: CheatLogEntry | null = null;
 
-      const txResult = await runTransaction(playerRef, (current) => {
+      const applyCheatMutation = (current: Record<string, unknown>) => {
         if (!current || current.status === 'disqualified') return current;
 
         const answers = toArray<PlayerAnswerRecord>(current.answers);
@@ -1221,21 +1337,27 @@ export class GameSyncClient {
           );
           current.answers = answers;
           current.totalTimeMs = Number(current.totalTimeMs || 0) + penaltyMs;
-          const nextIndex = Math.min(questions.length, answers.length);
+          const nextIndex = Math.min(
+            totalQuestions,
+            Math.max(
+              answers.length,
+              qIdx >= 0 ? qIdx + 1 : Number(current.currentQuestionIndex || 0) + 1
+            )
+          );
           current.currentQuestionIndex = nextIndex;
           current.currentMap = Math.min(
             5,
-            Math.floor(nextIndex / Math.max(1, Math.ceil(questions.length / 6)))
+            Math.floor(nextIndex / Math.max(1, Math.ceil(totalQuestions / 6)))
           );
         }
 
         const isDisq = warnings > 2;
         if (isDisq) {
           current.status = 'disqualified';
-          current.disqualifyReason = `Rời màn hình quá 3 giây nhiều hơn 2 lần (lần thứ ${warnings}).`;
+          current.disqualifyReason = `Rời màn hình quá 10 giây nhiều hơn 2 lần (lần thứ ${warnings}).`;
         } else if (
-          questions.length > 0 &&
-          Number(current.currentQuestionIndex || 0) >= questions.length
+          totalQuestions > 0 &&
+          Number(current.currentQuestionIndex || 0) >= totalQuestions
         ) {
           current.status = 'finished';
         }
@@ -1252,16 +1374,50 @@ export class GameSyncClient {
           reason: isDisq ? 'TAB_SWITCH_LIMIT' : 'TAB_SWITCH_WARNING',
           message: isDisq
             ? `LOẠI KHỎI CUỘC CHƠI: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (lần ${warnings}/2).`
-            : `Cảnh báo ${warnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 3s) → 0 điểm câu này.`,
+            : `Cảnh báo ${warnings}/2: Rời màn hình ${(durationMs / 1000).toFixed(1)}s (> 10s) → 0 điểm câu này.`,
           timestamp: Date.now(),
           severity: isDisq ? 'critical' : 'warning',
         });
 
         return current;
-      });
+      };
 
-      if (txResult.committed && recordedCheat && logEntry) {
-        await push(ref(db, `rooms/${params.pin}/antiCheatLogs`), logEntry);
+      let committed = false;
+      for (let attempt = 0; attempt < 2 && !committed; attempt++) {
+        try {
+          const txResult = await runTransaction(playerRef, (current) => {
+            if (!current) return current;
+            recordedCheat = false;
+            logEntry = null;
+            return applyCheatMutation({ ...current });
+          });
+          committed = txResult.committed;
+        } catch {
+          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      }
+
+      if (!committed) {
+        try {
+          const snap = await get(playerRef);
+          if (snap.exists()) {
+            recordedCheat = false;
+            logEntry = null;
+            const mutated = applyCheatMutation({ ...(snap.val() as Record<string, unknown>) });
+            await update(playerRef, stripUndefined(mutated));
+            committed = true;
+          }
+        } catch {
+          // ignore transient failure
+        }
+      }
+
+      if (committed && recordedCheat && logEntry) {
+        try {
+          await push(ref(db, `rooms/${params.pin}/antiCheatLogs`), logEntry);
+        } catch {
+          // ignore log push error
+        }
       }
       return;
     }

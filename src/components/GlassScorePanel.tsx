@@ -137,7 +137,7 @@ export const GlassScorePanel: React.FC<GlassScorePanelProps> = ({
               )}
               <span>
                 {cheated
-                  ? 'Vi phạm rời màn hình > 3s'
+                  ? 'Vi phạm rời màn hình > 10s'
                   : isPositive
                   ? `+${displayedEarned} điểm`
                   : '0 điểm — Chưa chính xác'}
