@@ -177,7 +177,7 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
             Nhà Vô Địch Hành Trình Chốt Đơn!
           </h2>
           <p className="text-xs md:text-sm font-semibold text-[#D1FAE5]/85">
-            Xếp hạng theo Tổng điểm cao nhất · Hòa điểm ưu tiên Tổng thời gian nhanh nhất (ms)
+            Xếp hạng theo Tổng điểm cao nhất · Hòa điểm ưu tiên Tổng thời gian nhanh nhất
           </p>
         </div>
 
@@ -204,7 +204,7 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                   {second.name}
                 </div>
                 <div className="text-xs md:text-sm font-mono font-extrabold text-[#FFFFFF] tabular-nums">
-                  {second.score} đ
+                  {second.score}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono font-bold text-[#E2E8F0] tabular-nums">
                   <span className="inline-flex items-center gap-1">
@@ -257,7 +257,7 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                   {first.name}
                 </div>
                 <div className="text-sm md:text-base font-mono font-extrabold text-white tabular-nums">
-                  {first.score} đ
+                  {first.score}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-xs font-mono font-bold text-[#D1FAE5] tabular-nums">
                   <span className="inline-flex items-center gap-1">
@@ -302,7 +302,7 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                   {third.name}
                 </div>
                 <div className="text-xs md:text-sm font-mono font-extrabold text-white tabular-nums">
-                  {third.score} đ
+                  {third.score}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono font-bold text-[#FED7AA] tabular-nums">
                   <span className="inline-flex items-center gap-1">
@@ -434,9 +434,6 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                   <td className="py-3 px-4 text-right font-mono tabular-nums">
                     <div className="text-xs font-bold text-[#142912]">
                       {formatCompactMs(p.totalTimeMs)}
-                    </div>
-                    <div className="text-[11px] text-[#6B7B65]">
-                      {p.totalTimeMs.toLocaleString('vi-VN')} ms
                     </div>
                   </td>
                   <td className="py-3 px-4 text-right font-mono font-extrabold tabular-nums text-[#166534]">

@@ -409,6 +409,94 @@
   animation: spotlightSpin 18s linear infinite;
 }
 
+@keyframes emberRise {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.7);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-4px, -22px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes emberRiseAlt {
+  0% {
+    transform: translate3d(0, 2px, 0) scale(0.6);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(5px, -26px, 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes tipFlare {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
+@keyframes fireBarFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes fireHeatGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scaleY(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scaleY(1.18);
+  }
+}
+
+.animate-ember-rise {
+  animation: emberRise 1.15s ease-out infinite;
+}
+
+.animate-ember-rise-alt {
+  animation: emberRiseAlt 1.35s ease-out infinite;
+}
+
+.animate-tip-flare {
+  animation: tipFlare 0.85s ease-in-out infinite;
+}
+
+.animate-fire-bar-flow {
+  background-size: 220% 100%;
+  animation: fireBarFlow 2.1s linear infinite;
+}
+
+.animate-fire-bar-flow-fast {
+  background-size: 220% 100%;
+  animation: fireBarFlow 1.15s linear infinite;
+}
+
+.animate-fire-heat-glow {
+  animation: fireHeatGlow 1.1s ease-in-out infinite;
+}
+
 @keyframes lobbyCloudDrift {
   0%, 100% {
     transform: translateX(0px);
@@ -545,7 +633,13 @@
   .animate-lobby-drop,
   .animate-lobby-float-up,
   .animate-lobby-spark,
-  .animate-lobby-bee {
+  .animate-lobby-bee,
+  .animate-ember-rise,
+  .animate-ember-rise-alt,
+  .animate-tip-flare,
+  .animate-fire-bar-flow,
+  .animate-fire-bar-flow-fast,
+  .animate-fire-heat-glow {
     animation: none;
   }
 }

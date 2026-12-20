@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Shirt,
   Sparkles,
+  WifiOff,
   Zap,
 } from 'lucide-react';
 import { OUTFITS } from '../data/outfits';
@@ -41,6 +42,11 @@ import {
   sortLeaderboard,
 } from '../utils/scoring';
 import { soundFx } from '../utils/soundFx';
+import {
+  clearPlayerSession,
+  loadPlayerSession,
+  savePlayerSession,
+} from '../utils/sessionStorage';
 import { ChibiAvatar, ChibiBossIcon, FullBodyRunnerChibi } from './ChibiAvatars';
 import { BattleArena, BattleOutcome } from './DurianEnemies';
 import { FirebaseNoticeBanner } from './FirebaseNoticeBanner';
@@ -168,10 +174,16 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   );
   const [bonusToast, setBonusToast] = useState<string | null>(null);
   const [cheatBanner, setCheatBanner] = useState<string | null>(null);
+  const [isConnected, setIsConnected] = useState<boolean>(true);
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [finishedLeaderboard, setFinishedLeaderboard] = useState<PlayerState[] | null>(null);
 
   const questionStartPerfRef = useRef<number>(0);
+  const questionEndTimeRef = useRef<number>(0);
   const soloBotTimerRef = useRef<number | null>(null);
   const revealTimeoutRef = useRef<number | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
   const joinedRoomPinRef = useRef<string | null>(null);
   const voluntaryLeaveRef = useRef<boolean>(false);
   const awayStartedAtRef = useRef<number | null>(null);
@@ -180,6 +192,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const localFloorIndexRef = useRef<number>(0);
   const localAnsweredIdsRef = useRef<Set<string>>(new Set());
   const localPendingAnswersRef = useRef<Map<string, PlayerAnswerRecord>>(new Map());
+  const isSubmittingRef = useRef<boolean>(false);
+  const hasAnsweredCurrentRef = useRef<boolean>(false);
+  const reconnectAttemptedRef = useRef<boolean>(false);
+  const leaderboardFetchedRef = useRef<boolean>(false);
   const myPlayerIdRef = useRef<string | null>(myPlayerId);
   myPlayerIdRef.current = myPlayerId;
 
@@ -187,6 +203,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     if (isSolo) return;
     const client = new GameSyncClient();
     syncRef.current = client;
+
+    const unsubConn = client.onConnectionChange((connected) => {
+      setIsConnected(connected);
+    });
 
     const unsubRoom = client.onRoomState((nextRoom) => {
       if (nextRoom.phase === 'lobby') {
@@ -284,18 +304,73 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       setJoinError(err.message);
       setMyPlayerId(null);
       setJoining(false);
+      setIsReconnecting(false);
+      if (
+        err.code === 'ROOM_NOT_FOUND' ||
+        err.code === 'GAME_FINISHED' ||
+        err.code === 'DEVICE_DUPLICATE'
+      ) {
+        clearPlayerSession();
+      }
     });
 
+    // Auto-reconnect from localStorage session (F5 or brief network drop)
+    if (!reconnectAttemptedRef.current) {
+      reconnectAttemptedRef.current = true;
+      const saved = loadPlayerSession(initialPin || undefined);
+      if (saved && saved.status !== 'disqualified') {
+        setIsReconnecting(true);
+        setJoining(true);
+        setPinInput(saved.roomPin);
+        setNameInput(saved.name);
+        setSelectedAvatar(saved.avatarId);
+        setSelectedOutfit(saved.outfitId);
+        setMyPlayerId(saved.playerId);
+        myPlayerIdRef.current = saved.playerId;
+
+        localFloorIndexRef.current = Math.max(
+          saved.currentQuestionIndex,
+          saved.answers.length
+        );
+        localAnsweredIdsRef.current = new Set(saved.answers.map((a) => a.questionId));
+        saveTabSessionPlayerId(saved.roomPin, saved.playerId);
+
+        void (async () => {
+          try {
+            const { deviceId, fpHash } = await getOrCreateDeviceIdentity();
+            await client.joinAsPlayer({
+              pin: saved.roomPin,
+              playerId: saved.playerId,
+              name: saved.name,
+              avatarId: saved.avatarId,
+              outfitId: saved.outfitId,
+              deviceId: saved.deviceId || deviceId,
+              fpHash: saved.fpHash || fpHash,
+            });
+          } catch {
+            setJoining(false);
+            setIsReconnecting(false);
+          } finally {
+            setIsReconnecting(false);
+          }
+        })();
+      }
+    }
+
     return () => {
+      unsubConn();
       unsubRoom();
       unsubErr();
       client.destroy();
     };
-  }, [isSolo]);
+  }, [isSolo, initialPin]);
 
   useEffect(() => {
     return () => {
       if (revealTimeoutRef.current) window.clearTimeout(revealTimeoutRef.current);
+      if (countdownIntervalRef.current) window.clearInterval(countdownIntervalRef.current);
+      if (soloBotTimerRef.current) window.clearInterval(soloBotTimerRef.current);
+      if (awayTimerRef.current) window.clearTimeout(awayTimerRef.current);
     };
   }, []);
 
@@ -376,6 +451,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     if (joinedRoomPinRef.current === room.pin) {
       joinedRoomPinRef.current = null;
       clearTabSessionPlayerId(room.pin);
+      clearPlayerSession();
       syncRef.current?.detachRoomListener();
       setMyPlayerId(null);
       setRoom(null);
@@ -388,26 +464,66 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     }
   }, [isSolo, room, myPlayerId]);
 
-  const rankedPlayers = useMemo(() => {
-    if (!room) return [];
-    return sortLeaderboard(Object.values(room.players));
-  }, [room]);
-
-  const myRank = useMemo(() => {
-    if (!me) return 0;
-    const idx = rankedPlayers.findIndex((p) => p.id === me.id);
-    return idx >= 0 ? idx + 1 : 0;
-  }, [rankedPlayers, me]);
+  // Persist active player session in localStorage for seamless F5 / disconnect recovery
+  useEffect(() => {
+    if (isSolo || !room || !me) return;
+    if (me.status === 'disqualified') {
+      clearPlayerSession();
+      return;
+    }
+    savePlayerSession({
+      roomPin: room.pin,
+      playerId: me.id,
+      name: me.name,
+      avatarId: me.avatarId,
+      outfitId: me.outfitId,
+      deviceId: me.deviceId,
+      fpHash: me.fpHash,
+      currentQuestionIndex: me.currentQuestionIndex,
+      score: me.score,
+      totalTimeMs: me.totalTimeMs,
+      streak: me.streak ?? 0,
+      maxStreak: me.maxStreak ?? 0,
+      bossesDefeated: me.bossesDefeated ?? 0,
+      cheatWarnings: me.cheatWarnings ?? 0,
+      status: me.status,
+      powerUps: me.powerUps ?? {
+        fifty_fifty: 1,
+        hint: 1,
+        score_boost: 1,
+        bonus_points: 0,
+      },
+      answers: me.answers || [],
+      updatedAt: Date.now(),
+    });
+  }, [
+    isSolo,
+    room?.pin,
+    me?.id,
+    me?.name,
+    me?.avatarId,
+    me?.outfitId,
+    me?.currentQuestionIndex,
+    me?.score,
+    me?.totalTimeMs,
+    me?.streak,
+    me?.maxStreak,
+    me?.bossesDefeated,
+    me?.cheatWarnings,
+    me?.status,
+    me?.answers?.length,
+  ]);
 
   const currentQuestion: QuestionItem | null = useMemo(() => {
     if (!room || !me || room.phase !== 'playing') return null;
     if (me.status !== 'playing') return null;
     if (lastFeedback || revealState) return null;
+    if (!Array.isArray(room.questions) || room.questions.length === 0) return null;
     const answeredIds = new Set<string>([
       ...me.answers.map((a) => a.questionId),
       ...Array.from(localAnsweredIdsRef.current),
     ]);
-    const startIdx = Math.max(me.currentQuestionIndex, localFloorIndexRef.current);
+    const startIdx = Math.max(0, Math.max(me.currentQuestionIndex, localFloorIndexRef.current));
     for (let i = startIdx; i < room.questions.length; i++) {
       const candidate = room.questions[i];
       if (candidate && !answeredIds.has(candidate.id)) {
@@ -416,6 +532,56 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     }
     return null;
   }, [room, me, lastFeedback, revealState]);
+
+  const isPlayerFinishedView = Boolean(
+    room &&
+      me &&
+      (room.phase === 'finished' ||
+        me.status === 'finished' ||
+        (room.phase === 'playing' &&
+          !revealState &&
+          !lastFeedback &&
+          me.status === 'playing' &&
+          !currentQuestion))
+  );
+
+  // One-shot leaderboard fetch ONLY when player has finished or room ended (Listener Isolation)
+  useEffect(() => {
+    if (isSolo || !room || !isPlayerFinishedView || leaderboardFetchedRef.current) return;
+    leaderboardFetchedRef.current = true;
+    void (async () => {
+      try {
+        const list = await syncRef.current?.fetchLeaderboard(room.pin);
+        if (Array.isArray(list) && list.length > 0) {
+          setFinishedLeaderboard(list);
+        }
+      } catch {
+        // Fallback to local player state
+      }
+    })();
+  }, [isSolo, room?.pin, isPlayerFinishedView]);
+
+  useEffect(() => {
+    if (room?.phase === 'lobby') {
+      leaderboardFetchedRef.current = false;
+      setFinishedLeaderboard(null);
+    }
+  }, [room?.phase]);
+
+  const rankedPlayers = useMemo(() => {
+    if (!room) return [];
+    const source =
+      !isSolo && isPlayerFinishedView && finishedLeaderboard && finishedLeaderboard.length > 0
+        ? finishedLeaderboard
+        : Object.values(room.players);
+    return sortLeaderboard(source);
+  }, [room, isSolo, isPlayerFinishedView, finishedLeaderboard]);
+
+  const myRank = useMemo(() => {
+    if (!me) return 0;
+    const idx = rankedPlayers.findIndex((p) => p.id === me.id);
+    return idx >= 0 ? idx + 1 : 1;
+  }, [rankedPlayers, me]);
 
   const activeQuestionForOptions = revealState?.question || currentQuestion;
 
@@ -426,13 +592,18 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
   useEffect(() => {
     if (!currentQuestion) return;
+    isSubmittingRef.current = false;
+    hasAnsweredCurrentRef.current = false;
+    setIsSubmitting(false);
     setSelectedOpts([]);
     setEliminatedOptionIds([]);
     setShowHintBox(false);
     setActiveScorePowerUp(undefined);
     setBonusToast(null);
-    setTimeLeftSec(currentQuestion.timeLimitSec);
+    const limitSec = Math.max(5, Number(currentQuestion.timeLimitSec || 30));
+    setTimeLeftSec(limitSec);
     questionStartPerfRef.current = performance.now();
+    questionEndTimeRef.current = Date.now() + limitSec * 1000;
   }, [currentQuestion?.id]);
 
   const handleJoinMultiplayer = async (e: React.FormEvent) => {
@@ -475,17 +646,29 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     soundFx.playClick();
     voluntaryLeaveRef.current = true;
     joinedRoomPinRef.current = null;
+    clearPlayerSession();
     if (room && me) {
       clearTabSessionPlayerId(room.pin);
-      await syncRef.current?.leaveLobby({
-        pin: room.pin,
-        playerId: me.id,
-        deviceId: me.deviceId,
-      });
+      try {
+        await syncRef.current?.leaveLobby({
+          pin: room.pin,
+          playerId: me.id,
+          deviceId: me.deviceId,
+        });
+      } catch {
+        // ignore network error while leaving
+      }
     }
     setMyPlayerId(null);
     setRoom(null);
     setJoinError(null);
+  };
+
+  const handleExitToHome = () => {
+    if (!isSolo) {
+      clearPlayerSession();
+    }
+    onBackHome();
   };
 
   const startSoloGame = (e: React.FormEvent) => {
@@ -630,6 +813,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
+    const isMobile = window.innerWidth < 640;
     let originX = 0.5;
     let originY = 0.65;
     if (buttonEl) {
@@ -639,10 +823,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     }
 
     confetti({
-      particleCount: 42,
-      spread: 65,
-      startVelocity: 28,
-      ticks: 90,
+      particleCount: isMobile ? 16 : 36,
+      spread: isMobile ? 52 : 65,
+      startVelocity: isMobile ? 22 : 28,
+      ticks: isMobile ? 60 : 85,
       origin: { x: originX, y: originY },
       colors: ['#22C55E', '#4ADE80', '#FDE047', '#38BDF8', '#FFFFFF'],
     });
@@ -650,7 +834,25 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
   const submitAnswer = useCallback(
     (optionIds: string[], forcedCheated = false, triggerEl?: HTMLElement | null) => {
-      if (!room || !me || !currentQuestion || revealState) return;
+      if (
+        !room ||
+        !me ||
+        !currentQuestion ||
+        revealState ||
+        isSubmittingRef.current ||
+        hasAnsweredCurrentRef.current
+      ) {
+        return;
+      }
+      isSubmittingRef.current = true;
+      hasAnsweredCurrentRef.current = true;
+      setIsSubmitting(true);
+
+      if (countdownIntervalRef.current) {
+        window.clearInterval(countdownIntervalRef.current);
+        countdownIntervalRef.current = null;
+      }
+
       const elapsedMs = Math.max(
         100,
         Math.round(performance.now() - questionStartPerfRef.current)
@@ -806,20 +1008,36 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     [room, me, currentQuestion, isSolo, activeScorePowerUp, revealState]
   );
 
-  // Countdown tick
+  // Real-clock countdown tick based on endTime - Date.now() (immune to mobile lag/throttling)
   useEffect(() => {
     if (!currentQuestion || revealState) return;
-    const interval = window.setInterval(() => {
-      setTimeLeftSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          submitAnswer([], false);
-          return 0;
+    if (questionEndTimeRef.current <= 0) {
+      const limitSec = Math.max(5, Number(currentQuestion.timeLimitSec || 30));
+      questionEndTimeRef.current = Date.now() + limitSec * 1000;
+    }
+
+    const tick = () => {
+      const remainingMs = Math.max(0, questionEndTimeRef.current - Date.now());
+      const nextSec = Math.ceil(remainingMs / 1000);
+      setTimeLeftSec(nextSec);
+      if (remainingMs <= 0 && !hasAnsweredCurrentRef.current) {
+        if (countdownIntervalRef.current) {
+          window.clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
         }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(interval);
+        submitAnswer([], false);
+      }
+    };
+
+    tick();
+    const interval = window.setInterval(tick, 250);
+    countdownIntervalRef.current = interval;
+    return () => {
+      window.clearInterval(interval);
+      if (countdownIntervalRef.current === interval) {
+        countdownIntervalRef.current = null;
+      }
+    };
   }, [currentQuestion?.id, revealState, submitAnswer]);
 
   // Anti-cheat: Rời tab / rời màn hình > 10 giây khi đang trả lời câu hỏi -> Cảnh cáo & 0 điểm câu này
@@ -1040,11 +1258,27 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           </p>
           <button
             type="button"
-            onClick={onBackHome}
+            onClick={handleExitToHome}
             className="w-full py-3 rounded-xl bg-red-600 text-white font-semibold text-sm hover:bg-red-700 cursor-pointer"
           >
             Quay về màn hình chính
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Reconnecting loading state (prevents flashing join form on F5 recovery)
+  if (!isSolo && isReconnecting && (!room || !me)) {
+    return (
+      <div className="min-h-dvh bg-enfarm-pattern flex items-center justify-center p-5">
+        <div className="bg-white border border-[#BBF7D0] rounded-3xl p-6 text-center space-y-2 shadow-md max-w-sm w-full">
+          <div className="text-base font-extrabold text-[#166534]">
+            Đang khôi phục phiên chơi...
+          </div>
+          <p className="text-xs text-[#4B5E44]">
+            Vui lòng đợi giây lát để tiếp tục đúng câu hỏi đang làm dở.
+          </p>
         </div>
       </div>
     );
@@ -1059,7 +1293,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         <header className="bg-white border-b border-[#DCE7D2] px-4 py-3 flex items-center justify-between shrink-0">
           <button
             type="button"
-            onClick={onBackHome}
+            onClick={handleExitToHome}
             className="inline-flex items-center gap-1.5 text-sm font-bold text-[#306B1B] hover:text-[#166534] cursor-pointer min-h-[40px]"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1206,7 +1440,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Chống gian lận: Rời màn hình quá <strong>10 giây</strong> khi đang trả lời sẽ bị cảnh cáo &amp; tính <strong>0đ</strong> câu đó (quá 2 lần bị loại).
+                Chống gian lận: Rời màn hình quá <strong>10 giây</strong> khi đang trả lời sẽ bị cảnh cáo &amp; tính <strong>0 điểm</strong> câu đó (quá 2 lần bị loại).
               </span>
             </div>
 
@@ -1236,6 +1470,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     const roleLabel = AVATARS.find((a) => a.id === me.avatarId)?.name || 'Thành viên enfarm';
     return (
       <div className="min-h-dvh bg-enfarm-pattern flex flex-col items-center justify-center p-4 sm:p-5 text-center">
+        {!isSolo && !isConnected && (
+          <div className="fixed top-2 inset-x-3 z-50 max-w-sm mx-auto bg-amber-500 text-white text-xs font-extrabold px-3.5 py-2 rounded-full shadow-md flex items-center justify-center gap-2">
+            <WifiOff className="w-3.5 h-3.5" />
+            <span>Đang kết nối lại...</span>
+          </div>
+        )}
         <div className="max-w-lg w-full bg-white border border-[#BBF7D0] rounded-3xl p-5 sm:p-6 space-y-4 shadow-md">
           <div className="flex items-center justify-between gap-3">
             <button
@@ -1302,17 +1542,17 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   // =========================================================================
   // RENDER 4: FINISHED / PODIUM
   // =========================================================================
-  if (
-    room.phase === 'finished' ||
-    me.status === 'finished' ||
-    (room.phase === 'playing' && !revealState && !lastFeedback && me.status === 'playing' && !currentQuestion)
-  ) {
+  if (isPlayerFinishedView) {
+    const podiumSource =
+      !isSolo && finishedLeaderboard && finishedLeaderboard.length > 0
+        ? finishedLeaderboard
+        : Object.values(room.players);
     return (
       <div className="min-h-dvh bg-enfarm-pattern flex flex-col">
         <header className="bg-white border-b border-[#BBF7D0] px-4 py-3 flex items-center justify-between">
           <button
             type="button"
-            onClick={onBackHome}
+            onClick={handleExitToHome}
             className="inline-flex items-center gap-1.5 text-sm font-bold text-[#166534] hover:text-[#142912] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1322,7 +1562,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             Kết quả Hành Trình
           </span>
           <span className="font-mono text-xs font-bold text-[#166534] tabular-nums">
-            {me.score} đ
+            {me.score}
           </span>
         </header>
 
@@ -1343,13 +1583,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             <div className="text-right">
               <div className="text-xs text-[#4B5E44]">Thứ hạng</div>
               <div className="font-display text-3xl font-extrabold text-[#D97706] tabular-nums">
-                #{myRank} / {rankedPlayers.length}
+                #{myRank} / {Math.max(1, rankedPlayers.length)}
               </div>
             </div>
           </div>
 
           <PodiumView
-            players={Object.values(room.players)}
+            players={podiumSource}
             totalQuestions={room.questions.length}
             isSolo={isSolo}
             onPlayAgain={
@@ -1375,7 +1615,26 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     revealState?.question ||
     currentQuestion ||
     lastFeedback?.question ||
-    room.questions[0];
+    (Array.isArray(room.questions) && room.questions.length > 0 ? room.questions[0] : null);
+
+  if (!activeQ) {
+    return (
+      <div className="min-h-dvh bg-enfarm-pattern flex items-center justify-center p-5">
+        <div className="bg-white border border-[#BBF7D0] rounded-3xl p-6 text-center space-y-3 shadow-md max-w-sm w-full">
+          <div className="text-base font-extrabold text-[#166534]">
+            Đang tải bộ câu hỏi...
+          </div>
+          <button
+            type="button"
+            onClick={handleExitToHome}
+            className="w-full py-2.5 rounded-xl bg-[#166534] text-white text-sm font-bold cursor-pointer"
+          >
+            Quay về trang chủ
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const station = MAP_STATIONS[activeQ.mapIndex] || MAP_STATIONS[0];
   const matchedActiveIdx = room.questions.findIndex((q) => q.id === activeQ.id);
@@ -1420,21 +1679,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
   return (
     <div
-      key={
-        revealState
-          ? `reveal-${revealState.question.id}`
-          : currentQuestion
-          ? `arena-${currentQuestion.id}`
-          : 'feedback'
-      }
-      className={`min-h-dvh flex flex-col ${screenAnimClass} ${
+      className={`min-h-dvh flex flex-col ${
         !lastFeedback && isBossQuestion
           ? 'bg-gradient-to-b from-[#FEF2F2] via-[#FFFBEB] to-[#F4FBF2]'
           : 'bg-enfarm-pattern'
       }`}
     >
-      {/* Compact Header */}
-      <header className="bg-white/95 backdrop-blur-md border-b border-[#BBF7D0] px-3.5 sm:px-4 py-2">
+      {/* Compact Header (lightweight background on mobile for 60fps scroll) */}
+      <header className="bg-white sm:bg-white/95 sm:backdrop-blur-md border-b border-[#BBF7D0] px-3.5 sm:px-4 py-2">
+        {!isSolo && !isConnected && (
+          <div className="max-w-2xl mx-auto mb-1.5 bg-amber-500 text-white text-[11px] font-extrabold px-3 py-1 rounded-full flex items-center justify-center gap-1.5">
+            <WifiOff className="w-3 h-3" />
+            <span>Đang kết nối lại... Điểm vẫn được lưu tạm trên máy</span>
+          </div>
+        )}
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <ChibiAvatar avatarId={me.avatarId} outfitId={me.outfitId} size={30} />
@@ -1444,11 +1702,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               </div>
               <div className="text-[11px] font-mono font-bold text-[#166534] tabular-nums flex items-center gap-1.5 flex-wrap">
                 <span>
-                  Câu {qNumber}/{room.questions.length} · {me.score} đ
+                  Câu {qNumber}/{room.questions.length} · {me.score}
                 </span>
                 <span
                   className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-sans text-[10px] font-bold"
-                  title="Rời màn hình quá 10 giây khi đang trả lời sẽ bị cảnh cáo & tính 0đ"
+                  title="Rời màn hình quá 10 giây khi đang trả lời sẽ bị cảnh cáo & tính 0 điểm"
                 >
                   <ShieldCheck className="w-3 h-3 text-amber-600" />
                   <span>Chống tab &gt;10s</span>
@@ -1501,7 +1759,16 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
       <main className="flex-1 max-w-2xl w-full mx-auto p-3 sm:p-4 space-y-2.5 sm:space-y-3.5">
         {/* Motion Action Runner Arena — Sticky at top on mobile so pest-zapping motion is NEVER cut off */}
-        <div className="sticky top-1 sm:static z-30">
+        <div
+          key={
+            revealState
+              ? `reveal-${revealState.question.id}`
+              : currentQuestion
+              ? `arena-${currentQuestion.id}`
+              : 'feedback'
+          }
+          className={`sticky top-1 sm:static z-30 ${screenAnimClass}`}
+        >
           <BattleArena
             questionIndex={displayQuestionIdx}
             totalQuestions={room.questions.length}
@@ -1513,7 +1780,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           />
         </div>
 
-        {/* Animated Win Streak Bar */}
+        {/* Animated Win Streak Bar (stays mounted across questions for silky-smooth fill) */}
         <WinStreakBar
           streak={me.streak ?? 0}
           maxStreak={me.maxStreak ?? 0}
@@ -1595,7 +1862,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         ) : activeQuestionForOptions ? (
           /* ================= ACTIVE QUESTION + POWER-UPS + REVEAL ================= */
           <div className="space-y-2.5 sm:space-y-3">
-            {/* Compact 1-Row Power-Up Strip on Mobile, Full Details on Desktop */}
+            {/* Compact 1-Row Vivid Gradient Power-Up Strip */}
             <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
               <button
                 type="button"
@@ -1605,20 +1872,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   eliminatedOptionIds.length > 0
                 }
                 onClick={() => handleUsePowerUp('fifty_fifty')}
-                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#38BDF8] bg-gradient-to-br from-[#F0F9FF] to-[#E0F2FE] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border border-[#0369A1]/40 bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#38BDF8] text-white hover:brightness-110 disabled:opacity-45 disabled:saturate-50 disabled:cursor-not-allowed text-left cursor-pointer shadow-md shadow-sky-500/25 transition-transform active:scale-[0.96]"
               >
                 <div className="flex items-center justify-between gap-0.5">
                   <div className="flex items-center gap-1 min-w-0">
-                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0284C7] shrink-0" />
-                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#0C4A6E] truncate">
+                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEF08A] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-black truncate drop-shadow-xs">
                       50/50
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#0284C7] tabular-nums shrink-0">
+                  <span className="font-mono text-[10px] sm:text-xs font-black bg-white/25 px-1.5 py-0.5 rounded-md tabular-nums shrink-0 leading-none">
                     x{powerUps.fifty_fifty}
                   </span>
                 </div>
-                <div className="hidden sm:block text-[11px] font-bold text-[#0369A1] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-white/90 mt-1 leading-tight">
                   Loại đáp án sai
                 </div>
               </button>
@@ -1627,20 +1894,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 type="button"
                 disabled={Boolean(revealState) || powerUps.hint <= 0 || showHintBox}
                 onClick={() => handleUsePowerUp('hint')}
-                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#FBBF24] bg-gradient-to-br from-[#FFFBEB] to-[#FEF3C7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border border-[#B45309]/40 bg-gradient-to-br from-[#D97706] via-[#F59E0B] to-[#FBBF24] text-white hover:brightness-110 disabled:opacity-45 disabled:saturate-50 disabled:cursor-not-allowed text-left cursor-pointer shadow-md shadow-amber-500/25 transition-transform active:scale-[0.96]"
               >
                 <div className="flex items-center justify-between gap-0.5">
                   <div className="flex items-center gap-1 min-w-0">
-                    <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#D97706] shrink-0" />
-                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#78350F] truncate">
+                    <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEF9C3] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-black truncate drop-shadow-xs">
                       Gợi ý
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#B45309] tabular-nums shrink-0">
+                  <span className="font-mono text-[10px] sm:text-xs font-black bg-white/25 px-1.5 py-0.5 rounded-md tabular-nums shrink-0 leading-none">
                     x{powerUps.hint}
                   </span>
                 </div>
-                <div className="hidden sm:block text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-white/90 mt-1 leading-tight">
                   Mở mẹo chuyên gia
                 </div>
               </button>
@@ -1653,20 +1920,20 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   Boolean(activeScorePowerUp)
                 }
                 onClick={() => handleUsePowerUp('score_boost')}
-                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 border-[#22C55E] bg-gradient-to-br from-[#ECFDF5] to-[#DCFCE7] hover:brightness-98 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer shadow-xs transition-transform active:scale-[0.98]"
+                className="p-2 sm:p-3 rounded-xl sm:rounded-2xl border border-[#166534]/40 bg-gradient-to-br from-[#15803D] via-[#16A34A] to-[#22C55E] text-white hover:brightness-110 disabled:opacity-45 disabled:saturate-50 disabled:cursor-not-allowed text-left cursor-pointer shadow-md shadow-emerald-500/25 transition-transform active:scale-[0.96]"
               >
                 <div className="flex items-center justify-between gap-0.5">
                   <div className="flex items-center gap-1 min-w-0">
-                    <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#16A34A] shrink-0" />
-                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#14532D] truncate">
-                      x1.5đ
+                    <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEF08A] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-black truncate drop-shadow-xs">
+                      x1.5
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#16A34A] tabular-nums shrink-0">
+                  <span className="font-mono text-[10px] sm:text-xs font-black bg-white/25 px-1.5 py-0.5 rounded-md tabular-nums shrink-0 leading-none">
                     x{powerUps.score_boost}
                   </span>
                 </div>
-                <div className="hidden sm:block text-[11px] font-bold text-[#15803D] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-white/90 mt-1 leading-tight">
                   Tăng 50% điểm câu
                 </div>
               </button>
@@ -1675,24 +1942,24 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 type="button"
                 disabled={Boolean(revealState) || powerUps.bonus_points <= 0}
                 onClick={() => handleUsePowerUp('bonus_points')}
-                className={`p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 text-left shadow-xs transition-transform active:scale-[0.98] ${
+                className={`p-2 sm:p-3 rounded-xl sm:rounded-2xl border text-left text-white shadow-md transition-transform active:scale-[0.96] ${
                   powerUps.bonus_points > 0
-                    ? 'border-[#F59E0B] bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] cursor-pointer'
-                    : 'border-dashed border-[#CBD5E1] bg-white/80 opacity-60 cursor-not-allowed'
+                    ? 'border-[#C2410C]/40 bg-gradient-to-br from-[#EA580C] via-[#F97316] to-[#FACC15] hover:brightness-110 shadow-orange-500/30 cursor-pointer'
+                    : 'border-[#475569]/30 bg-gradient-to-br from-[#64748B] via-[#6B7280] to-[#94A3B8] opacity-60 cursor-not-allowed shadow-slate-500/15'
                 }`}
               >
                 <div className="flex items-center justify-between gap-0.5">
                   <div className="flex items-center gap-1 min-w-0">
-                    <PlusCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#B45309] shrink-0" />
-                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#78350F] truncate">
-                      +100đ
+                    <PlusCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEF9C3] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-black truncate drop-shadow-xs">
+                      +100
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] sm:text-xs font-extrabold text-[#B45309] tabular-nums shrink-0">
+                  <span className="font-mono text-[10px] sm:text-xs font-black bg-white/25 px-1.5 py-0.5 rounded-md tabular-nums shrink-0 leading-none">
                     {powerUps.bonus_points > 0 ? `x${powerUps.bonus_points}` : 'Boss'}
                   </span>
                 </div>
-                <div className="hidden sm:block text-[11px] font-bold text-[#92400E] mt-0.5 leading-tight">
+                <div className="hidden sm:block text-[11px] font-bold text-white/90 mt-1 leading-tight">
                   Thưởng diệt Boss
                 </div>
               </button>
@@ -1761,16 +2028,16 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={isEliminated || isRevealing}
+                      disabled={isEliminated || isRevealing || isSubmitting}
                       onClick={(e) => {
-                        if (isEliminated || isRevealing) return;
+                        if (isEliminated || isRevealing || isSubmittingRef.current) return;
                         if (activeQuestionForOptions.type === 'multi') {
                           toggleMultiOption(opt.id);
                         } else {
                           submitAnswer([opt.id], false, e.currentTarget);
                         }
                       }}
-                      className={`relative overflow-hidden w-full min-h-[46px] sm:min-h-[54px] p-2.5 sm:p-3.5 rounded-2xl border-2 text-left flex items-center gap-2.5 sm:gap-3 transition-all ${
+                      className={`relative overflow-hidden w-full min-h-[46px] sm:min-h-[54px] p-2.5 sm:p-3.5 rounded-2xl border-2 text-left flex items-center gap-2.5 sm:gap-3 transition-[transform,opacity] duration-150 ${
                         showCorrectPop
                           ? 'bg-gradient-to-r from-[#16A34A] to-[#22C55E] border-[#15803D] text-white shadow-lg animate-correct-pop'
                           : showWrongCrack
@@ -1814,7 +2081,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               {activeQuestionForOptions.type === 'multi' && !revealState && (
                 <button
                   type="button"
-                  disabled={selectedOpts.length === 0}
+                  disabled={selectedOpts.length === 0 || isSubmitting}
                   onClick={(e) => submitAnswer(selectedOpts, false, e.currentTarget)}
                   className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#166534] via-[#22C55E] to-[#10B981] text-white font-display font-extrabold text-base hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shadow-md"
                 >

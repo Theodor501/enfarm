@@ -119,20 +119,32 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     mapIndex: 0,
     questionIndexInMap: 1,
     type: 'single',
-    timeLimitSec: 25,
+    timeLimitSec: 30,
     points: 100,
     prompt:
-      'Một Sales bán cho 10 khách hàng, mỗi khách 1 máy. Một Sales khác bán cho 1 khách hàng mua 10 máy. Ai đang có nhiều khách hàng hơn?',
+      'Trong lúc tư vấn, khách hàng hỏi một câu kỹ thuật chuyên sâu mà Sales chưa chắc chắn 100%. Sales nên làm gì để giữ uy tín cho công ty?',
     options: [
-      { id: 'a', text: 'Sales thứ nhất có nhiều khách hàng hơn.' },
-      { id: 'b', text: 'Sales thứ hai có nhiều khách hàng hơn.' },
-      { id: 'c', text: 'Hai người có số khách hàng bằng nhau.' },
-      { id: 'd', text: 'Chưa đủ thông tin để so sánh hai người.' },
+      {
+        id: 'a',
+        text: 'Tự suy đoán nhanh theo kinh nghiệm để trả lời liền kẻo khách thấy mình thiếu chuyên môn.',
+      },
+      {
+        id: 'b',
+        text: 'Ghi nhận câu hỏi, hỏi lại Kỹ sư/R&D cho chính xác rồi phản hồi khách đúng giờ đã hẹn.',
+      },
+      {
+        id: 'c',
+        text: 'Chuyển hướng sang nói chuyện khuyến mãi để khách hàng tạm quên câu hỏi kỹ thuật đó.',
+      },
+      {
+        id: 'd',
+        text: 'Nhờ khách tự tìm đọc trên mạng hoặc gửi tài liệu dài để khách tự đọc lấy thông tin.',
+      },
     ],
-    correctOptionIds: ['a'],
-    hint: 'Câu hỏi hỏi về "số lượng khách hàng" chứ không hỏi tổng số máy bán ra.',
+    correctOptionIds: ['b'],
+    hint: 'Tư vấn sai kỹ thuật sẽ làm mất lòng tin của cả công ty — nhờ đúng chuyên gia hỗ trợ luôn an toàn và chuyên nghiệp hơn.',
     explanation:
-      'Cùng bán được 10 máy nhưng Sales thứ nhất phục vụ 10 nhà vườn lẻ, còn Sales thứ hai phục vụ 1 khách hàng mua số lượng lớn (đại lý/trang trại lớn).',
+      'Sales là cầu nối giữa khách hàng và đội chuyên môn. Khi Sales chủ động hỏi lại Kỹ sư/R&D để trả lời chuẩn xác, uy tín của cả đội ngũ enfarm đều được bảo vệ.',
   },
   {
     id: 'q3',
@@ -371,64 +383,64 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     mapIndex: 2,
     questionIndexInMap: 1,
     type: 'single',
-    timeLimitSec: 30,
+    timeLimitSec: 35,
     points: 100,
     prompt:
-      'Khách hàng nói: "Để anh suy nghĩ thêm nhé!" Theo phản xạ của một Sales chuyên nghiệp, câu tiếp theo nên là gì?',
+      'Một nhà vườn còn phân vân vì chưa từng thấy máy đo đất enfarm hoạt động thực tế. Sales, Marketing và Kỹ thuật có thể phối hợp ra sao để khách yên tâm?',
     options: [
       {
         id: 'a',
-        text: 'Dạ, vậy khi nào anh cân nhắc xong thì chủ động nhắn lại cho em nhé ạ.',
+        text: 'Tiếp tục gọi điện nhắc lại mỗi ngày và gửi bảng giá giảm sâu để khách nhanh quyết định.',
       },
       {
         id: 'b',
-        text: 'Dạ, anh đang băn khoăn nhất về giá, tính năng hay hiệu quả sử dụng ạ?',
+        text: 'Gửi video vườn mẫu do Marketing làm và nhờ Kỹ thuật hỗ trợ đo thử nếu khách cần.',
       },
       {
         id: 'c',
-        text: 'Dạ, vậy em xin phép dừng cuộc trao đổi hôm nay tại đây, cảm ơn anh ạ.',
+        text: 'Gửi bản thông số kỹ thuật chi tiết của nhà sản xuất để khách tự nghiên cứu tại nhà.',
       },
       {
         id: 'd',
-        text: 'Dạ, em gửi thêm bộ tài liệu thông số để anh nghiên cứu kỹ trước nhé ạ.',
+        text: 'Tạm ngưng liên lạc với khách này để tập trung tìm kiếm những khách hàng dễ chốt hơn.',
       },
     ],
     correctOptionIds: ['b'],
-    hint: '"Để anh suy nghĩ" thường là cách từ chối lịch sự — hãy hỏi nhẹ nhàng để biết khách còn vướng mắc điều gì.',
+    hint: 'Nông dân tin nhất vào "mắt thấy tai nghe" — video thực tế và trải nghiệm đo thử cùng kỹ sư giúp gỡ bỏ mọi do dự.',
     explanation:
-      'Đặt câu hỏi mở về điểm khách còn băn khoăn (giá, tính năng hay hiệu quả thực tế) giúp Sales hiểu đúng nỗi lo của nhà vườn và giải đáp kịp thời.',
+      'Đây là ví dụ điển hình của sự phối hợp 3 bên: Marketing cung cấp tư liệu vườn mẫu đáng tin, Kỹ thuật đảm bảo trải nghiệm đo chuẩn xác, và Sales đồng hành chốt giải pháp.',
   },
   {
     id: 'q11',
     mapIndex: 2,
     questionIndexInMap: 2,
     type: 'single',
-    timeLimitSec: 30,
+    timeLimitSec: 35,
     points: 100,
     prompt:
-      'Khi khách hàng hỏi vui: "Máy này đo có biết đất nhà anh có giàu lên không em?", Sales nên trả lời thế nào cho khéo léo và đúng chuyên môn?',
+      'Khi đi vườn mẫu và nghe nhiều nhà vườn góp ý màn hình ứng dụng hơi khó đọc ngoài trời nắng, Sales nên làm gì?',
     options: [
       {
         id: 'a',
-        text: 'Dạ máy đo chuẩn độ màu mỡ của đất để anh bón đúng phân, tiết kiệm chi phí và tăng lời ạ!',
+        text: 'Chỉ hướng dẫn riêng cho từng khách cách che nắng tạm thời rồi không cần báo lại công ty.',
       },
       {
         id: 'b',
-        text: 'Dạ máy chỉ đo thông số kỹ thuật pH và NPK thôi, còn hiệu quả kinh tế thì tùy thuộc mùa vụ ạ.',
+        text: 'Ghi nhận phản hồi thực tế gửi R&D/Sản phẩm cải tiến và báo Marketing lưu ý khi hướng dẫn.',
       },
       {
         id: 'c',
-        text: 'Dạ anh cứ đầu tư máy là vụ mùa năm nay chắc chắn năng suất cao hơn hẳn năm ngoái ngay ạ.',
+        text: 'Giải thích với khách rằng thiết kế đã cố định nên bà con cố gắng làm quen dần khi dùng.',
       },
       {
         id: 'd',
-        text: 'Dạ thiết bị này tích hợp công nghệ hiện đại nên hỗ trợ phân tích gần như mọi chỉ số vườn ạ.',
+        text: 'Tạm ngưng đưa khách ra vườn mẫu dùng thử cho đến khi hoàn toàn không còn góp ý nào nữa.',
       },
     ],
-    correctOptionIds: ['a'],
-    hint: 'Vừa bắt nhịp vui vẻ với câu đùa của khách, vừa khéo léo dẫn về lợi ích tiết kiệm phân bón và tăng lợi nhuận.',
+    correctOptionIds: ['b'],
+    hint: 'Sales và CSKH là tai mắt gần nhà vườn nhất — mỗi góp ý thực tế đều giúp sản phẩm ngày càng dễ dùng hơn.',
     explanation:
-      'Câu trả lời tạo thiện cảm gần gũi với nhà vườn, đồng thời nhấn mạnh đúng lợi ích cốt lõi của máy đo enfarm: giảm lãng phí phân bón, nâng cao hiệu quả kinh tế.',
+      'Khi Sales mang tiếng nói thực tế từ vườn về cho đội Sản phẩm/R&D nâng cấp và giúp Marketing làm video hướng dẫn rõ hơn, cả công ty cùng tạo ra sản phẩm sát nhu cầu bà con.',
   },
   {
     id: 'q12',
@@ -459,20 +471,32 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     mapIndex: 3,
     questionIndexInMap: 0,
     type: 'single',
-    timeLimitSec: 30,
+    timeLimitSec: 35,
     points: 100,
     prompt:
-      'Cùng một lúc, Sales nhận được 3 tin nhắn: Khách A hỏi báo giá, Khách B báo "Anh đang chuyển khoản", Khách C hỏi "Có giảm thêm không?". Ai cần được ưu tiên trả lời trước?',
+      'Khi khách đã đồng ý mua và chuẩn bị chuyển khoản, Sales cần làm gì để phối hợp trơn tru với bộ phận Kế toán và Kho?',
     options: [
-      { id: 'a', text: 'Ưu tiên Khách A đang hỏi bảng báo giá.' },
-      { id: 'b', text: 'Ưu tiên Khách B đang chuẩn bị chuyển khoản.' },
-      { id: 'c', text: 'Ưu tiên Khách C đang hỏi giảm giá thêm.' },
-      { id: 'd', text: 'Trả lời tuần tự từng người từ trên xuống dưới.' },
+      {
+        id: 'a',
+        text: 'Báo Kho gửi hàng đi trước rồi thong thả thu thập thông tin hóa đơn và địa chỉ sau.',
+      },
+      {
+        id: 'b',
+        text: 'Gửi đủ thông tin đơn, chứng từ chuyển khoản và yêu cầu hóa đơn VAT đúng mẫu ngay.',
+      },
+      {
+        id: 'c',
+        text: 'Đưa số điện thoại Kế toán cho khách tự liên hệ xác nhận tiền và hỏi tiến độ hóa đơn.',
+      },
+      {
+        id: 'd',
+        text: 'Chờ gom đủ tất cả các đơn hàng trong tuần rồi mới chuyển cho Kho và Kế toán xử lý.',
+      },
     ],
     correctOptionIds: ['b'],
-    hint: 'Khách nào đang ở ngay bước thanh toán cuối cùng và cần xác nhận tức thì?',
+    hint: 'Thông tin đầu vào đầy đủ và chính xác ngay từ bước chốt đơn giúp Kế toán đối soát nhanh và Kho xuất hàng không bị trễ.',
     explanation:
-      'Khách B đang chuyển khoản là giao dịch nóng nhất — ưu tiên hỗ trợ ngay để gửi đúng số tài khoản và xác nhận đơn kịp thời.',
+      'Sales bàn giao đủ thông tin khách hàng, biên lai và yêu cầu hóa đơn ngay từ đầu sẽ giúp Kế toán – Kho tiết kiệm rất nhiều thời gian hỏi lại và giao máy đúng hẹn.',
   },
   {
     id: 'q14',
@@ -482,36 +506,61 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     timeLimitSec: 35,
     points: 100,
     prompt:
-      'Để có được 5 đơn hàng, một nhân viên Sales đã phải gọi 100 cuộc và chỉ có 20 khách chịu nghe máy. Tính trên 20 người nghe máy đó, tỷ lệ khách đồng ý mua là bao nhiêu?',
+      'Việc bộ phận QC kiểm định kỹ từng máy và Kho đóng gói cẩn thận hỗ trợ trực tiếp điều gì cho công việc của Sales và Marketing?',
     options: [
-      { id: 'a', text: 'Tỷ lệ đạt 5%.' },
-      { id: 'b', text: 'Tỷ lệ đạt 10%.' },
-      { id: 'c', text: 'Tỷ lệ đạt 20%.' },
-      { id: 'd', text: 'Tỷ lệ đạt 25%.' },
+      {
+        id: 'a',
+        text: 'Chủ yếu chỉ giúp phòng Kho hoàn thành đủ chỉ tiêu công việc hằng ngày của riêng mình.',
+      },
+      {
+        id: 'b',
+        text: 'Giảm lỗi khi giao tới vườn, giữ uy tín thương hiệu để dễ chốt khách mới và giới thiệu.',
+      },
+      {
+        id: 'c',
+        text: 'Giúp phòng Marketing giảm hẳn công việc làm nội dung giới thiệu tính năng thiết bị mới.',
+      },
+      {
+        id: 'd',
+        text: 'Cho phép đội Sales tự tin nâng giá bán sản phẩm cao hơn hẳn so với mức giá quy định.',
+      },
     ],
-    correctOptionIds: ['d'],
-    hint: 'Lấy 5 khách mua hàng chia cho 20 khách nghe máy.',
+    correctOptionIds: ['b'],
+    hint: 'Một chiếc máy lỗi đến tay khách có thể xóa sạch công sức quảng cáo của Marketing và tư vấn của Sales.',
     explanation:
-      '5 / 20 = 25%! Con số này cho thấy đằng sau mỗi đơn hàng được chuyển sang Kho giao là hàng chục cuộc gọi kiên trì của đội Sales.',
+      'Chất lượng sản phẩm từ QC và sự chỉn chu của Kho chính là nền tảng vững chắc nhất giúp Marketing giữ chữ tín khi truyền thông và Sales tự tin tư vấn.',
   },
   {
     id: 'q15',
     mapIndex: 3,
     questionIndexInMap: 2,
     type: 'single',
-    timeLimitSec: 30,
+    timeLimitSec: 35,
     points: 100,
-    prompt: 'Câu nói nào của khách hàng là dấu hiệu rõ nhất cho thấy Sales sắp chốt được đơn?',
+    prompt:
+      'Khách hàng ở xa đang cần máy gấp cho kịp đợt bón phân. Sales nên phối hợp thế nào với Kho và Vận chuyển để đảm bảo lời hứa?',
     options: [
-      { id: 'a', text: '“Anh thấy sản phẩm này cũng khá hay đấy.”' },
-      { id: 'b', text: '“Gửi anh thêm thông tin để tham khảo nhé.”' },
-      { id: 'c', text: '“Bên em xuất hóa đơn VAT được không?”' },
-      { id: 'd', text: '“Để anh trao đổi thêm với vài người quen.”' },
+      {
+        id: 'a',
+        text: 'Cứ hẹn chắc ngày giao theo mong muốn của khách để chốt nhanh đơn rồi báo Kho sau.',
+      },
+      {
+        id: 'b',
+        text: 'Hỏi Kho tồn hàng và thời gian vận chuyển thực tế trước, rồi mới xác nhận lịch giao.',
+      },
+      {
+        id: 'c',
+        text: 'Yêu cầu nhân viên Kho phải tạm dừng mọi đơn hàng khác để ưu tiên riêng cho đơn này.',
+      },
+      {
+        id: 'd',
+        text: 'Khuyên khách tự thuê xe quen đến thẳng kho công ty lấy hàng để chủ động thời gian.',
+      },
     ],
-    correctOptionIds: ['c'],
-    hint: 'Khi khách hỏi sang thủ tục thanh toán, hóa đơn hoặc lịch giao hàng nghĩa là họ đã muốn mua rồi.',
+    correctOptionIds: ['b'],
+    hint: 'Kiểm tra thực tế tồn kho và lịch xe trước khi cam kết sẽ giúp cả Sales và Kho giữ trọn uy tín với nhà vườn.',
     explanation:
-      'Hỏi về hóa đơn VAT hay hình thức thanh toán là tín hiệu mua hàng rõ ràng nhất vì khách đang chuẩn bị chuyển tiền thực tế.',
+      'Sales chủ động kiểm tra lịch giao thực tế cùng Kho giúp tránh tình trạng "hứa một đằng, giao một nẻo", đồng thời giảm áp lực gấp gáp không đáng có cho bộ phận vận hành.',
   },
   {
     id: 'q16',
@@ -686,19 +735,32 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     mapIndex: 5,
     questionIndexInMap: 0,
     type: 'single',
-    timeLimitSec: 25,
+    timeLimitSec: 30,
     points: 100,
-    prompt: 'Điều gì mang lại động lực lớn nhất cho một nhân viên Sales vào cuối ngày làm việc?',
+    prompt:
+      'Sau một tháng cao điểm chốt được nhiều đơn hàng lớn, điều gì giúp Sales, Marketing và các phòng ban gắn kết, hào hứng hơn cho vụ mùa tới?',
     options: [
-      { id: 'a', text: 'Danh sách khách hàng đã xem tin nhắn nhưng chưa phản hồi tiếp tục tăng.' },
-      { id: 'b', text: 'Khách hàng hẹn sẽ cân nhắc thêm sau khi trao đổi lại với gia đình.' },
-      { id: 'c', text: 'Khách hàng chốt đơn, hoàn tất thanh toán và hẹn hợp tác thêm vụ sau.' },
-      { id: 'd', text: 'Hoàn thành đủ số lượng cuộc gọi trong ngày dù chưa phát sinh đơn mới.' },
+      {
+        id: 'a',
+        text: 'Chỉ nhắc đến bộ phận nào đạt doanh số cao nhất, các phòng hỗ trợ phía sau tự xem báo cáo.',
+      },
+      {
+        id: 'b',
+        text: 'Lập tức giao chỉ tiêu mới cao hơn nữa mà không cần trao đổi lại kinh nghiệm tháng vừa qua.',
+      },
+      {
+        id: 'c',
+        text: 'Cùng ghi nhận đóng góp từng bộ phận, chia sẻ niềm vui đơn hàng và rút kinh nghiệm chung.',
+      },
+      {
+        id: 'd',
+        text: 'Mỗi phòng ban tự tổ chức tổng kết riêng biệt để tránh làm mất thời gian của nhau.',
+      },
     ],
     correctOptionIds: ['c'],
-    hint: 'Phần thưởng tinh thần lớn nhất là khi khách tin tưởng xuống tiền và muốn gắn bó lâu dài với enfarm.',
+    hint: 'Mỗi đơn hàng thành công đều có công sức thầm lặng của R&D, QC, Kho, Kế toán, Marketing, Sales và CSKH.',
     explanation:
-      'Khách chốt đơn và hẹn mua thêm khẳng định rằng công sức tư vấn của Sales thực sự mang lại giá trị cho nhà vườn.',
+      'Ghi nhận và ăn mừng thành quả chung giúp các phòng ban hiểu rõ giá trị của nhau, tạo năng lượng tích cực để toàn đội enfarm bứt phá ở những mùa vụ tiếp theo.',
   },
   {
     id: 'q22',
@@ -724,51 +786,63 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
     mapIndex: 5,
     questionIndexInMap: 2,
     type: 'single',
-    timeLimitSec: 30,
+    timeLimitSec: 35,
     points: 100,
     prompt:
-      'Khách đã bày tỏ sự đồng thuận với giải pháp, nhưng ngay sau khi nhận báo giá chi tiết lại giữ im lặng. Khả năng nào Sales cần lưu tâm để chăm sóc tiếp phù hợp?',
+      'Khi một nhà vườn dùng máy enfarm rất hiệu quả và khen ngợi nhiệt tình, các phòng ban nên cùng phối hợp làm gì để lan tỏa giá trị?',
     options: [
-      { id: 'a', text: 'Khách hàng đang bận công việc mùa vụ nên chưa kịp mở tin nhắn.' },
-      { id: 'b', text: 'Khách hàng cần tham khảo thêm ý kiến người thân hoặc đối tác.' },
-      { id: 'c', text: 'Khách hàng đang đối chiếu thêm báo giá từ các đơn vị khác.' },
-      { id: 'd', text: 'Khách hàng đang quan sát sự kiên nhẫn và mức độ tận tâm của Sales.' },
+      {
+        id: 'a',
+        text: 'Chỉ cần cảm ơn ngắn gọn trong tin nhắn riêng của nhân viên chăm sóc khách hàng là đủ.',
+      },
+      {
+        id: 'b',
+        text: 'CSKH & Kỹ thuật ghi nhận kết quả thực tế gửi Marketing làm tư liệu cho Sales tư vấn.',
+      },
+      {
+        id: 'c',
+        text: 'Lưu kết quả đó vào báo cáo nội bộ cuối năm của riêng bộ phận Kỹ thuật và R&D.',
+      },
+      {
+        id: 'd',
+        text: 'Chờ đến khi nhà vườn đó giới thiệu thêm khách mới rồi mới bắt đầu hỏi thăm chi tiết.',
+      },
     ],
-    correctOptionIds: ['d'],
-    hint: 'Với thiết bị cần đồng hành nhiều năm, nhiều nhà vườn cố ý thử xem Sales có kiên trì hỗ trợ mình sau khi báo giá hay không.',
+    correctOptionIds: ['b'],
+    hint: 'Một câu chuyện thành công thật tại vườn chính là "tài sản chung" giúp Marketing tạo niềm tin và Sales dễ tư vấn hơn gấp nhiều lần!',
     explanation:
-      'Thay vì bỏ cuộc khi khách im lặng sau báo giá, sự kiên nhẫn hỏi thăm nhẹ nhàng và gửi thêm thông tin hữu ích giúp ghi điểm tuyệt đối trong mắt nhà vườn.',
+      'Khi Kỹ thuật – CSKH chia sẻ hình ảnh và kết quả thực tế từ vườn, Marketing sẽ có nội dung chân thật nhất, còn Sales có bằng chứng rõ ràng để thuyết phục những bà con khác.',
   },
   {
     id: 'q24',
     mapIndex: 5,
     questionIndexInMap: 3,
     type: 'boss',
-    timeLimitSec: 40,
+    timeLimitSec: 45,
     points: 200,
     prompt:
-      '[BOSS VỀ ĐÍCH] Trong buổi họp cuối tháng, Sales báo cáo có nhiều khách đã khen máy hay và đồng ý giá, nhưng cuối cùng vẫn chưa có đơn nào. Nguyên nhân thường gặp nhất là gì?',
+      '[BOSS VỀ ĐÍCH] Để enfarm có một đơn hàng thành công và giữ được khách hàng gắn bó nhiều vụ mùa, đâu là yếu tố quyết định nhất?',
     options: [
       {
         id: 'a',
-        text: 'Khách đã ưng ý nhưng Sales thiếu bước chủ động đề nghị chốt lịch thanh toán và giao hàng.',
+        text: 'Phòng Marketing chạy thật nhiều quảng cáo ấn tượng để thu về lượng tin nhắn thật lớn.',
       },
       {
         id: 'b',
-        text: 'Bộ phận Marketing gửi danh sách khách hàng sai thời điểm vụ mùa nên bà con chưa muốn mua.',
+        text: 'Đội ngũ Sales liên tục giảm giá và chăm chỉ gọi điện chốt đơn bằng mọi cách có thể.',
       },
       {
         id: 'c',
-        text: 'Mức giá thiết bị chưa phù hợp nên khách hàng chỉ khen xã giao chứ không có nhu cầu thật.',
+        text: 'Mọi phòng ban phối hợp ăn ý từ tạo niềm tin, tư vấn, kiểm định, giao hàng đến CSKH.',
       },
       {
         id: 'd',
-        text: 'Quy trình vận chuyển của bộ phận Kho quá chậm khiến khách hàng tự động hủy bỏ nhu cầu.',
+        text: 'Mỗi phòng ban chỉ cần tập trung hoàn thành đúng chỉ tiêu riêng của mình là đủ rồi.',
       },
     ],
-    correctOptionIds: ['a'],
-    hint: 'Khách đã khen hay VÀ đồng ý giá rồi — chỉ còn thiếu một lời đề nghị chốt đơn dứt khoát từ phía Sales.',
+    correctOptionIds: ['c'],
+    hint: 'Không một phòng ban nào có thể tự đi hết hành trình từ lúc bà con biết tới enfarm cho đến khi tin dùng qua nhiều vụ mùa.',
     explanation:
-      'Hiểu sản phẩm và tư vấn nhiệt tình thôi chưa đủ: bước quan trọng nhất để khép lại hành trình của Sales là chủ động chốt thời điểm thanh toán và lịch giao hàng rõ ràng.',
+      'Marketing mở đường, Sales kết nối và chốt giải pháp, Kỹ thuật/R&D đảm bảo giá trị, QC & Kho giao máy chuẩn xác, Kế toán hỗ trợ nhanh và CSKH đồng hành lâu dài — cả đội ngũ cùng nhau làm nên thành công của enfarm!',
   },
 ];

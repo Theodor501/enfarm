@@ -74,7 +74,86 @@ const StationLandmark: React.FC<{ index: number; active: boolean }> = ({ index, 
   }
 };
 
-export const JourneyMap: React.FC<JourneyMapProps> = ({
+const StationPlayerMarker = React.memo<{ player: PlayerState }>(({ player }) => (
+  <div
+    title={`${player.name} (${player.score} điểm)`}
+    className="relative group animate-chibi-hop"
+  >
+    <ChibiAvatar avatarId={player.avatarId} outfitId={player.outfitId} size={34} />
+    {player.status === 'finished' && (
+      <span
+        className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#F59E0B] text-white text-[9px] font-bold flex items-center justify-center"
+        title="Đã về đích"
+      >
+        ✓
+      </span>
+    )}
+  </div>
+));
+
+const StationCard = React.memo<{
+  station: (typeof MAP_STATIONS)[number];
+  stationedPlayers: PlayerState[];
+}>(({ station, stationedPlayers }) => {
+  const hasPlayers = stationedPlayers.length > 0;
+  const visibleAvatars = stationedPlayers.slice(0, 6);
+  const extraCount = stationedPlayers.length - visibleAvatars.length;
+
+  return (
+    <div
+      className={`rounded-xl border p-3 flex flex-col justify-between min-h-[178px] transition-colors ${
+        hasPlayers
+          ? 'bg-[#F9FBF7] border-[#306B1B]/40'
+          : 'bg-[#F9FBF7]/60 border-[#E2EBD9]'
+      }`}
+    >
+      <div>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="font-mono text-xs font-bold text-[#306B1B] tabular-nums">
+            0{station.index + 1}
+          </span>
+          <span className="text-[11px] text-[#6B4F35] font-medium truncate">
+            {station.location}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 mb-1.5">
+          <div className="w-10 h-10 rounded-lg bg-white border border-[#E2EBD9] flex items-center justify-center shrink-0">
+            <StationLandmark index={station.index} active={hasPlayers} />
+          </div>
+          <div className="min-w-0">
+            <h4 className="text-sm font-bold text-[#1D2B19] leading-tight">
+              {station.name}
+            </h4>
+          </div>
+        </div>
+        <p className="text-[11px] text-[#4B5E44] leading-snug line-clamp-2">
+          {station.focus}
+        </p>
+      </div>
+
+      {/* Active Chibi Avatars at this station */}
+      <div className="mt-3 pt-2 border-t border-[#E2EBD9]/80 min-h-[54px] flex flex-wrap items-center gap-1">
+        {stationedPlayers.length === 0 ? (
+          <span className="text-[11px] text-[#8A9983] italic">Chưa có người tới</span>
+        ) : (
+          <>
+            {visibleAvatars.map((p) => (
+              <StationPlayerMarker key={p.id} player={p} />
+            ))}
+            {extraCount > 0 && (
+              <span className="text-xs font-mono font-bold text-[#306B1B] px-1.5">
+                +{extraCount}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const JourneyMapInner: React.FC<JourneyMapProps> = ({
   players,
   totalQuestions,
   highlightPlayerId,
@@ -100,7 +179,7 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({
           />
           {MAP_STATIONS.map((st, idx) => {
             const isCurrent = idx === myStation;
-            const isPassed = idx < myStation || (me?.status === 'finished');
+            const isPassed = idx < myStation || me?.status === 'finished';
             return (
               <div key={st.index} className="relative z-10 flex flex-col items-center w-12">
                 <div
@@ -150,7 +229,7 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({
   }
 
   return (
-    <div className="bg-white border border-[#DCE7D2] rounded-2xl p-5 relative overflow-hidden">
+    <div className="bg-white/95 border border-[#DCE7D2] rounded-2xl p-5 relative overflow-hidden shadow-xs">
       {/* Subtle meadow ground */}
       <div
         className="absolute inset-x-0 bottom-0 h-20 pointer-events-none opacity-45"
@@ -168,88 +247,23 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({
             Vị trí thực tế của các thành viên từ Văn phòng đến Siêu Nông Trại
           </p>
         </div>
-        <div className="text-xs font-mono text-[#306B1B] tabular-nums">
+        <div className="text-xs font-mono text-[#306B1B] tabular-nums font-bold">
           {players.filter((p) => p.status !== 'disqualified').length} chiến binh đang đua
         </div>
       </div>
 
       {/* 6 Stations Grid */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 relative z-10">
-        {MAP_STATIONS.map((station) => {
-          const stationedPlayers = playersByStation[station.index] || [];
-          const hasPlayers = stationedPlayers.length > 0;
-          const visibleAvatars = stationedPlayers.slice(0, 6);
-          const extraCount = stationedPlayers.length - visibleAvatars.length;
-
-          return (
-            <div
-              key={station.index}
-              className={`rounded-xl border p-3 flex flex-col justify-between min-h-[178px] transition-colors ${
-                hasPlayers
-                  ? 'bg-[#F9FBF7] border-[#306B1B]/40'
-                  : 'bg-[#F9FBF7]/60 border-[#E2EBD9]'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="font-mono text-xs font-bold text-[#306B1B] tabular-nums">
-                    0{station.index + 1}
-                  </span>
-                  <span className="text-[11px] text-[#6B4F35] font-medium truncate">
-                    {station.location}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="w-10 h-10 rounded-lg bg-white border border-[#E2EBD9] flex items-center justify-center shrink-0">
-                    <StationLandmark index={station.index} active={hasPlayers} />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-sm font-bold text-[#1D2B19] leading-tight">
-                      {station.name}
-                    </h4>
-                  </div>
-                </div>
-                <p className="text-[11px] text-[#4B5E44] leading-snug line-clamp-2">
-                  {station.focus}
-                </p>
-              </div>
-
-              {/* Active Chibi Avatars at this station */}
-              <div className="mt-3 pt-2 border-t border-[#E2EBD9]/80 min-h-[54px] flex flex-wrap items-center gap-1">
-                {stationedPlayers.length === 0 ? (
-                  <span className="text-[11px] text-[#8A9983] italic">Chưa có người tới</span>
-                ) : (
-                  <>
-                    {visibleAvatars.map((p) => (
-                      <div
-                        key={p.id}
-                        title={`${p.name} (${p.score} điểm)`}
-                        className="relative group animate-chibi-hop"
-                      >
-                        <ChibiAvatar avatarId={p.avatarId} outfitId={p.outfitId} size={34} />
-                        {p.status === 'finished' && (
-                          <span
-                            className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#F59E0B] text-white text-[9px] font-bold flex items-center justify-center"
-                            title="Đã về đích"
-                          >
-                            ✓
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                    {extraCount > 0 && (
-                      <span className="text-xs font-mono font-bold text-[#306B1B] px-1.5">
-                        +{extraCount}
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })}
+        {MAP_STATIONS.map((station) => (
+          <StationCard
+            key={station.index}
+            station={station}
+            stationedPlayers={playersByStation[station.index] || []}
+          />
+        ))}
       </div>
     </div>
   );
 };
+
+export const JourneyMap = React.memo(JourneyMapInner);

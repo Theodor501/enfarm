@@ -69,13 +69,17 @@ export function sortLeaderboard(players: PlayerState[]): PlayerState[] {
 }
 
 export function formatTimeMs(ms: number): string {
-  const safe = Math.max(0, Math.round(ms));
-  if (safe < 1000) return `${safe} ms`;
-  const seconds = (safe / 1000).toFixed(2);
-  return `${seconds}s (${safe.toLocaleString('vi-VN')} ms)`;
+  return formatCompactMs(ms);
 }
 
 export function formatCompactMs(ms: number): string {
   const safe = Math.max(0, Math.round(ms));
-  return `${(safe / 1000).toFixed(3)}s`;
+  const totalSec = safe / 1000;
+  if (totalSec < 60) {
+    return `${totalSec.toFixed(1).replace(/\.0$/, '')}s`;
+  }
+  const wholeSec = Math.round(totalSec);
+  const mins = Math.floor(wholeSec / 60);
+  const secs = wholeSec % 60;
+  return secs > 0 ? `${mins} phút ${secs}s` : `${mins} phút`;
 }

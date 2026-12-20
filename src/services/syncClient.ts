@@ -38,6 +38,7 @@ import {
 type RoomListener = (room: RoomState) => void;
 type ErrorListener = (err: { code: string; message: string }) => void;
 type TransportListener = (mode: SyncTransportMode) => void;
+type ConnectionListener = (connected: boolean) => void;
 
 const LOCAL_ROOM_PREFIX = 'enfarm_local_room_v1_';
 
@@ -88,52 +89,10 @@ function normalizeFirebaseRoom(raw: Record<string, unknown>, fallbackPin: string
   const players: Record<string, PlayerState> = {};
 
   for (const [key, p] of Object.entries(playersRaw)) {
-    if (!p || typeof p !== 'object') continue;
-    const pStatusRaw = String(p.status || 'active');
-    const mappedStatus: PlayerState['status'] =
-      pStatusRaw === 'disqualified'
-        ? 'disqualified'
-        : pStatusRaw === 'finished'
-        ? 'finished'
-        : phase === 'lobby'
-        ? 'waiting'
-        : 'playing';
-
-    const avatarId = ((p.avatarId || p.avatar || 'sales') as AvatarId);
-    const answers = toArray<PlayerAnswerRecord>(p.answers);
-    const cheatWarnings = Number(p.cheatWarnings ?? p.violations ?? 0);
-    const rawPowerUps = (p.powerUps as Record<string, number> | undefined) || {};
-
-    players[key] = {
-      id: String(p.id || key),
-      name: String(p.name || 'Nhân sự enfarm'),
-      avatarId,
-      avatar: avatarId,
-      outfitId: ((p.outfitId as OutfitId) || 'enfarm_polo'),
-      deviceId: String(p.deviceId || ''),
-      fpHash: String(p.fpHash || ''),
-      score: Number(p.score || 0),
-      totalTimeMs: Number(p.totalTimeMs || 0),
-      currentMap: Number(p.currentMap ?? 0),
-      currentQuestionIndex: Number(p.currentQuestionIndex ?? answers.length),
-      status: mappedStatus,
-      cheatWarnings,
-      violations: Number(p.violations ?? cheatWarnings),
-      disqualifyReason: p.disqualifyReason ? String(p.disqualifyReason) : undefined,
-      joinedAt: Number(p.joinedAt || Date.now()),
-      lastActiveAt: Number(p.lastActiveAt || Date.now()),
-      answers,
-      powerUps: {
-        fifty_fifty: Number(rawPowerUps.fifty_fifty ?? 1),
-        hint: Number(rawPowerUps.hint ?? 1),
-        score_boost: Number(rawPowerUps.score_boost ?? 1),
-        bonus_points: Number(rawPowerUps.bonus_points ?? 0),
-      },
-      bossesDefeated: Number(p.bossesDefeated || 0),
-      streak: Number(p.streak || 0),
-      maxStreak: Number(p.maxStreak || 0),
-      isBot: Boolean(p.isBot),
-    };
+    const normalizedPlayer = normalizeFirebasePlayer(key, p, phase);
+    if (normalizedPlayer) {
+      players[key] = normalizedPlayer;
+    }
   }
 
   const rawLogs = raw.antiCheatLogs ?? raw.cheatLogs;
@@ -157,15 +116,74 @@ function normalizeFirebaseRoom(raw: Record<string, unknown>, fallbackPin: string
   };
 }
 
+function normalizeFirebasePlayer(
+  key: string,
+  p: Record<string, unknown> | null | undefined,
+  phase: RoomPhase
+): PlayerState | null {
+  if (!p || typeof p !== 'object') return null;
+  const pStatusRaw = String(p.status || 'active');
+  const mappedStatus: PlayerState['status'] =
+    pStatusRaw === 'disqualified'
+      ? 'disqualified'
+      : pStatusRaw === 'finished'
+      ? 'finished'
+      : phase === 'lobby'
+      ? 'waiting'
+      : 'playing';
+
+  const avatarId = (p.avatarId || p.avatar || 'sales') as AvatarId;
+  const answers = toArray<PlayerAnswerRecord>(p.answers);
+  const cheatWarnings = Number(p.cheatWarnings ?? p.violations ?? 0);
+  const rawPowerUps = (p.powerUps as Record<string, number> | undefined) || {};
+
+  return {
+    id: String(p.id || key),
+    name: String(p.name || 'Nhân sự enfarm'),
+    avatarId,
+    avatar: avatarId,
+    outfitId: (p.outfitId as OutfitId) || 'enfarm_polo',
+    deviceId: String(p.deviceId || ''),
+    fpHash: String(p.fpHash || ''),
+    score: Number(p.score || 0),
+    totalTimeMs: Number(p.totalTimeMs || 0),
+    currentMap: Number(p.currentMap ?? 0),
+    currentQuestionIndex: Number(p.currentQuestionIndex ?? answers.length),
+    status: mappedStatus,
+    cheatWarnings,
+    violations: Number(p.violations ?? cheatWarnings),
+    disqualifyReason: p.disqualifyReason ? String(p.disqualifyReason) : undefined,
+    joinedAt: Number(p.joinedAt || Date.now()),
+    lastActiveAt: Number(p.lastActiveAt || Date.now()),
+    answers,
+    powerUps: {
+      fifty_fifty: Number(rawPowerUps.fifty_fifty ?? 1),
+      hint: Number(rawPowerUps.hint ?? 1),
+      score_boost: Number(rawPowerUps.score_boost ?? 1),
+      bonus_points: Number(rawPowerUps.bonus_points ?? 0),
+    },
+    bossesDefeated: Number(p.bossesDefeated || 0),
+    streak: Number(p.streak || 0),
+    maxStreak: Number(p.maxStreak || 0),
+    isBot: Boolean(p.isBot),
+  };
+}
+
 export class GameSyncClient {
   private ws: WebSocket | null = null;
   private bc: BroadcastChannel | null = null;
   private pollTimer: number | null = null;
   private firebaseUnsub: Unsubscribe | null = null;
+  private playerStatusUnsub: Unsubscribe | null = null;
+  private playerSelfUnsub: Unsubscribe | null = null;
+  private connInfoUnsub: Unsubscribe | null = null;
+  private onlineHandler: (() => void) | null = null;
+  private offlineHandler: (() => void) | null = null;
 
   private roomListeners = new Set<RoomListener>();
   private errorListeners = new Set<ErrorListener>();
   private transportListeners = new Set<TransportListener>();
+  private connectionListeners = new Set<ConnectionListener>();
 
   private currentPin: string | null = null;
   private localHostRoom: RoomState | null = null;
@@ -173,9 +191,56 @@ export class GameSyncClient {
   private wsFailed = false;
   private pendingMessages: string[] = [];
   private cachedQuestionsByPin = new Map<string, QuestionItem[]>();
+  private isConnected = true;
 
   constructor() {
     this.initBroadcastChannel();
+    this.initBrowserConnectionListeners();
+  }
+
+  private initBrowserConnectionListeners() {
+    if (typeof window === 'undefined') return;
+    this.isConnected = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    this.onlineHandler = () => this.emitConnection(true);
+    this.offlineHandler = () => this.emitConnection(false);
+    window.addEventListener('online', this.onlineHandler);
+    window.addEventListener('offline', this.offlineHandler);
+  }
+
+  private emitConnection(connected: boolean) {
+    if (this.isConnected === connected) return;
+    this.isConnected = connected;
+    this.connectionListeners.forEach((cb) => {
+      try {
+        cb(connected);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  onConnectionChange(cb: ConnectionListener): () => void {
+    this.connectionListeners.add(cb);
+    cb(this.isConnected);
+    return () => this.connectionListeners.delete(cb);
+  }
+
+  private attachFirebaseConnectionListener(db: Database) {
+    if (this.connInfoUnsub) return;
+    try {
+      const connRef = ref(db, '.info/connected');
+      this.connInfoUnsub = onValue(
+        connRef,
+        (snap) => {
+          this.emitConnection(Boolean(snap.val()));
+        },
+        () => {
+          // ignore permission errors on .info/connected
+        }
+      );
+    } catch {
+      // ignore
+    }
   }
 
   private resolveFirebaseDb(): Database | null {
@@ -225,17 +290,31 @@ export class GameSyncClient {
     this.errorListeners.forEach((cb) => cb({ code, message }));
   }
 
-  private attachFirebaseRoomListener(db: Database, pin: string) {
+  private clearFirebaseListeners() {
     if (this.firebaseUnsub) {
       this.firebaseUnsub();
       this.firebaseUnsub = null;
     }
+    if (this.playerStatusUnsub) {
+      this.playerStatusUnsub();
+      this.playerStatusUnsub = null;
+    }
+    if (this.playerSelfUnsub) {
+      this.playerSelfUnsub();
+      this.playerSelfUnsub = null;
+    }
+  }
+
+  // Used EXCLUSIVELY by Host screen
+  private attachFirebaseRoomListener(db: Database, pin: string) {
+    this.clearFirebaseListeners();
+    this.attachFirebaseConnectionListener(db);
     const roomRef = ref(db, `rooms/${pin}`);
     this.firebaseUnsub = onValue(
       roomRef,
       (snapshot) => {
         if (!snapshot.exists()) return;
-        const raw = snapshot.val() as Record<string, unknown>;
+        const raw = (snapshot.val() || {}) as Record<string, unknown>;
         const normalized = normalizeFirebaseRoom(raw, pin);
         this.emitRoom(normalized);
       },
@@ -245,11 +324,132 @@ export class GameSyncClient {
     );
   }
 
-  detachRoomListener() {
-    if (this.firebaseUnsub) {
-      this.firebaseUnsub();
-      this.firebaseUnsub = null;
+  // Used by PLAYER screens: strict Listener Isolation (NEVER subscribes to entire players list!)
+  private attachPlayerIsolatedListeners(
+    db: Database,
+    pin: string,
+    safePid: string,
+    initialStatusRaw: string,
+    initialQuestions: QuestionItem[],
+    initialSelfData?: Record<string, unknown> | null
+  ) {
+    this.clearFirebaseListeners();
+    this.attachFirebaseConnectionListener(db);
+
+    let currentStatusRaw = initialStatusRaw || 'waiting';
+    let currentQuestions: QuestionItem[] = initialQuestions;
+    if (currentQuestions.length > 0) {
+      this.cachedQuestionsByPin.set(pin, currentQuestions);
     }
+    let currentSelfRaw: Record<string, unknown> | null = initialSelfData || null;
+    let hasSeenSelf = Boolean(initialSelfData);
+
+    const resolvePhase = (rawStatus: string): RoomPhase =>
+      rawStatus === 'playing'
+        ? 'playing'
+        : rawStatus === 'finished'
+        ? 'finished'
+        : 'lobby';
+
+    const pushIsolatedRoom = () => {
+      const phase = resolvePhase(currentStatusRaw);
+      const players: Record<string, PlayerState> = {};
+      if (currentSelfRaw) {
+        const normalizedSelf = normalizeFirebasePlayer(safePid, currentSelfRaw, phase);
+        if (normalizedSelf) {
+          players[safePid] = normalizedSelf;
+        }
+      }
+      this.emitRoom({
+        pin,
+        phase,
+        status: (currentStatusRaw as 'waiting' | 'playing' | 'finished') || 'waiting',
+        createdAt: Date.now(),
+        questions: currentQuestions,
+        players,
+        cheatLogs: [],
+      });
+    };
+
+    // Emit initial snapshot immediately so UI transitions cleanly with 0 wait
+    pushIsolatedRoom();
+
+    // 1. Listen ONLY to rooms/{pin}/status
+    const statusRef = ref(db, `rooms/${pin}/status`);
+    this.playerStatusUnsub = onValue(
+      statusRef,
+      async (snapshot) => {
+        const nextStatus = snapshot.exists() ? String(snapshot.val() || 'waiting') : currentStatusRaw;
+        const transitionedToPlaying = currentStatusRaw !== 'playing' && nextStatus === 'playing';
+        const transitionedToLobby = currentStatusRaw !== 'waiting' && nextStatus === 'waiting';
+        currentStatusRaw = nextStatus;
+
+        // Fetch questions ONCE via get() when transitioning into playing (to get Host's latest edits)
+        if (transitionedToPlaying || transitionedToLobby) {
+          try {
+            const qSnap = await get(ref(db, `rooms/${pin}/questions`));
+            const rawQ = toArray<Record<string, unknown>>(qSnap.val() || []);
+            if (rawQ.length > 0) {
+              currentQuestions = rawQ.map((q) => ({
+                ...(q as unknown as QuestionItem),
+                options: toArray(q.options),
+                correctOptionIds: toArray<string>(q.correctOptionIds),
+              }));
+              this.cachedQuestionsByPin.set(pin, currentQuestions);
+            }
+          } catch {
+            // Keep previously loaded questions if transient failure
+          }
+        }
+        pushIsolatedRoom();
+      },
+      () => {
+        this.emitConnection(false);
+      }
+    );
+
+    // 2. Listen ONLY to rooms/{pin}/players/{safePid}
+    const selfRef = ref(db, `rooms/${pin}/players/${safePid}`);
+    this.playerSelfUnsub = onValue(
+      selfRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          hasSeenSelf = true;
+          currentSelfRaw = (snapshot.val() || {}) as Record<string, unknown>;
+          pushIsolatedRoom();
+        } else if (hasSeenSelf) {
+          // Player was kicked from lobby or room reset
+          currentSelfRaw = null;
+          pushIsolatedRoom();
+        }
+      },
+      () => {
+        this.emitConnection(false);
+      }
+    );
+  }
+
+  // One-shot leaderboard fetch (ONLY called after player finishes or game ends)
+  async fetchLeaderboard(pin: string): Promise<PlayerState[]> {
+    const db = this.resolveFirebaseDb();
+    if (!db) return [];
+    try {
+      const snap = await get(ref(db, `rooms/${pin}/players`));
+      if (!snap.exists()) return [];
+      const rawPlayers = (snap.val() || {}) as Record<string, Record<string, unknown>>;
+      const list: PlayerState[] = [];
+      for (const [key, p] of Object.entries(rawPlayers)) {
+        const normalized = normalizeFirebasePlayer(key, p, 'finished');
+        if (normalized) list.push(normalized);
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  detachRoomListener() {
+    this.clearFirebaseListeners();
     this.currentPin = null;
   }
 
@@ -851,44 +1051,45 @@ export class GameSyncClient {
     playerId: string;
     deviceId?: string;
   }): Promise<void> {
-    if (this.firebaseUnsub) {
-      this.firebaseUnsub();
-      this.firebaseUnsub = null;
-    }
+    this.clearFirebaseListeners();
     if (this.currentPin === params.pin) {
       this.currentPin = null;
     }
 
     const db = this.resolveFirebaseDb();
     if (db) {
-      const safePid = sanitizeRtdbKey(params.playerId);
-      const roomRef = ref(db, `rooms/${params.pin}`);
-      const snap = await get(roomRef);
-      if (!snap.exists()) return;
-      const roomData = snap.val() as Record<string, unknown>;
-      const isLobby =
-        roomData.phase === 'lobby' ||
-        roomData.status === 'waiting' ||
-        (!roomData.phase && !roomData.status);
-      if (!isLobby) return;
+      try {
+        const safePid = sanitizeRtdbKey(params.playerId);
+        const roomRef = ref(db, `rooms/${params.pin}`);
+        const snap = await get(roomRef);
+        if (!snap.exists()) return;
+        const roomData = (snap.val() || {}) as Record<string, unknown>;
+        const isLobby =
+          roomData.phase === 'lobby' ||
+          roomData.status === 'waiting' ||
+          (!roomData.phase && !roomData.status);
+        if (!isLobby) return;
 
-      const updates: Record<string, null> = {
-        [`players/${safePid}`]: null,
-      };
-      if (params.deviceId) {
-        updates[`devices/${sanitizeRtdbKey(params.deviceId)}`] = null;
-      }
-      const devicesMap =
-        (roomData.devices as Record<string, Record<string, unknown>> | undefined) || {};
-      for (const [devKey, devVal] of Object.entries(devicesMap)) {
-        if (
-          devVal &&
-          (devVal.playerId === safePid || devVal.playerId === params.playerId)
-        ) {
-          updates[`devices/${devKey}`] = null;
+        const updates: Record<string, null> = {
+          [`players/${safePid}`]: null,
+        };
+        if (params.deviceId) {
+          updates[`devices/${sanitizeRtdbKey(params.deviceId)}`] = null;
         }
+        const devicesMap =
+          (roomData.devices as Record<string, Record<string, unknown>> | undefined) || {};
+        for (const [devKey, devVal] of Object.entries(devicesMap)) {
+          if (
+            devVal &&
+            (devVal.playerId === safePid || devVal.playerId === params.playerId)
+          ) {
+            updates[`devices/${devKey}`] = null;
+          }
+        }
+        await update(roomRef, updates);
+      } catch {
+        // ignore network errors during lobby exit
       }
-      await update(roomRef, updates);
       return;
     }
 
@@ -917,57 +1118,120 @@ export class GameSyncClient {
     const db = this.resolveFirebaseDb();
     if (db) {
       this.setTransport('firebase');
-      const roomRef = ref(db, `rooms/${params.pin}`);
-      const roomSnap = await get(roomRef);
+      this.attachFirebaseConnectionListener(db);
+      try {
+        const safePid = sanitizeRtdbKey(params.playerId);
+        const safeDeviceId = sanitizeRtdbKey(params.deviceId || 'unknown');
 
-      if (!roomSnap.exists()) {
-        this.emitError('ROOM_NOT_FOUND', 'Mã PIN không đúng hoặc phòng chưa được mở.');
-        return;
-      }
+        // Load room metadata & questions ONCE via get() (isolated from other players updates)
+        const [statusSnap, questionsSnap, selfSnap] = await Promise.all([
+          get(ref(db, `rooms/${params.pin}/status`)),
+          get(ref(db, `rooms/${params.pin}/questions`)),
+          get(ref(db, `rooms/${params.pin}/players/${safePid}`)),
+        ]);
 
-      const roomData = roomSnap.val() as Record<string, unknown>;
-      const safePid = sanitizeRtdbKey(params.playerId);
-      const existingPlayers = (roomData.players as Record<string, Record<string, unknown>> | undefined) || {};
-
-      // Same playerId reconnecting (e.g. page refresh in same tab)
-      const existingSelf = existingPlayers[safePid];
-      if (existingSelf) {
-        if (existingSelf.status !== 'disqualified') {
-          await update(ref(db, `rooms/${params.pin}/players/${safePid}`), {
-            name: params.name,
-            outfitId: params.outfitId,
-            avatarId: params.avatarId,
-            avatar: params.avatarId,
-            lastActiveAt: Date.now(),
-          });
+        if (!statusSnap.exists() && !questionsSnap.exists()) {
+          this.emitError('ROOM_NOT_FOUND', 'Mã PIN không đúng hoặc phòng chưa được mở.');
+          return;
         }
-        this.attachFirebaseRoomListener(db, params.pin);
-        return;
-      }
 
-      if (roomData.status === 'finished' || roomData.phase === 'finished') {
-        this.emitError('GAME_FINISHED', 'Trận đấu đã kết thúc.');
-        return;
-      }
+        const statusRaw = String(statusSnap.val() || 'waiting');
+        const rawQuestions = toArray<Record<string, unknown>>(questionsSnap.val() || []);
+        const questions: QuestionItem[] = rawQuestions.map((q) => ({
+          ...(q as unknown as QuestionItem),
+          options: toArray(q.options),
+          correctOptionIds: toArray<string>(q.correctOptionIds),
+        }));
 
-      const duplicateNamePlayer = Object.entries(existingPlayers).find(([eid, ep]) => {
-        if (eid === safePid || !ep || ep.status === 'disqualified') return false;
-        return (
-          String(ep.name || '').trim().toLowerCase() === params.name.trim().toLowerCase()
-        );
-      });
-      if (duplicateNamePlayer) {
-        this.emitError(
-          'DUPLICATE_NAME',
-          `Tên "${params.name}" đã có người dùng trong phòng. Vui lòng thêm tên bộ phận (VD: ${params.name} - Sales).`
-        );
-        return;
-      }
+        // CASE 1: Same playerId reconnecting (e.g. F5 reload or network drop recovery)
+        if (selfSnap.exists()) {
+          const existingSelf = (selfSnap.val() || {}) as Record<string, unknown>;
+          if (existingSelf.status !== 'disqualified') {
+            try {
+              await update(ref(db, `rooms/${params.pin}/players/${safePid}`), {
+                name: params.name || existingSelf.name,
+                outfitId: params.outfitId || existingSelf.outfitId,
+                avatarId: params.avatarId || existingSelf.avatarId,
+                avatar: params.avatarId || existingSelf.avatarId,
+                lastActiveAt: Date.now(),
+              });
+            } catch {
+              // Offline queue will sync later
+            }
+          }
+          this.attachPlayerIsolatedListeners(
+            db,
+            params.pin,
+            safePid,
+            statusRaw,
+            questions,
+            existingSelf
+          );
+          return;
+        }
 
-      // Clean registration (open entry — no IP/device anti-cheat lock)
-      await set(
-        ref(db, `rooms/${params.pin}/players/${safePid}`),
-        stripUndefined({
+        if (statusRaw === 'finished') {
+          this.emitError('GAME_FINISHED', 'Trận đấu đã kết thúc.');
+          return;
+        }
+
+        // Check device lock: 1 device = 1 account (NEVER penalizes same deviceId + same playerId reconnect!)
+        const deviceSnap = await get(ref(db, `rooms/${params.pin}/devices/${safeDeviceId}`));
+        if (deviceSnap.exists()) {
+          const devRec = (deviceSnap.val() || {}) as Record<string, unknown>;
+          const ownerPid = String(devRec.playerId || '');
+          if (ownerPid && ownerPid !== safePid) {
+            const ownerSnap = await get(ref(db, `rooms/${params.pin}/players/${ownerPid}`));
+            const ownerData = ownerSnap.exists()
+              ? ((ownerSnap.val() || {}) as Record<string, unknown>)
+              : null;
+
+            // Only flag if the original account on THIS SAME browser/device is still active
+            if (ownerData && ownerData.status !== 'disqualified') {
+              const dupLog: CheatLogEntry = stripUndefined({
+                id: `dev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                playerId: safePid,
+                playerName: params.name,
+                avatarId: params.avatarId,
+                outfitId: params.outfitId,
+                deviceId: params.deviceId,
+                reason: 'DEVICE_DUPLICATE',
+                message: `Chặn tài khoản thứ 2 trên cùng thiết bị với "${String(ownerData.name || ownerPid)}".`,
+                timestamp: Date.now(),
+                severity: 'critical',
+              });
+              try {
+                await push(ref(db, `rooms/${params.pin}/antiCheatLogs`), dupLog);
+              } catch {
+                // ignore log push failure
+              }
+              this.emitError(
+                'DEVICE_DUPLICATE',
+                `Thiết bị này đã đăng nhập bằng tài khoản "${String(ownerData.name || ownerPid)}". Mỗi thiết bị chỉ dùng 1 tài khoản trong phòng thi.`
+              );
+              return;
+            }
+          }
+        }
+
+        // Duplicate name check (case-insensitive) via one-shot get
+        const allPlayersSnap = await get(ref(db, `rooms/${params.pin}/players`));
+        const existingPlayers = (allPlayersSnap.val() || {}) as Record<string, Record<string, unknown>>;
+        const duplicateNamePlayer = Object.entries(existingPlayers).find(([eid, ep]) => {
+          if (eid === safePid || !ep || ep.status === 'disqualified') return false;
+          return (
+            String(ep.name || '').trim().toLowerCase() === params.name.trim().toLowerCase()
+          );
+        });
+        if (duplicateNamePlayer) {
+          this.emitError(
+            'DUPLICATE_NAME',
+            `Tên "${params.name}" đã có người dùng trong phòng. Vui lòng thêm tên bộ phận (VD: ${params.name} - Sales).`
+          );
+          return;
+        }
+
+        const newPlayerPayload = stripUndefined({
           id: safePid,
           name: params.name,
           avatarId: params.avatarId,
@@ -979,7 +1243,7 @@ export class GameSyncClient {
           totalTimeMs: 0,
           currentMap: 0,
           currentQuestionIndex: 0,
-          status: 'active',
+          status: statusRaw === 'playing' ? 'playing' : 'active',
           cheatWarnings: 0,
           violations: 0,
           joinedAt: Date.now(),
@@ -989,10 +1253,31 @@ export class GameSyncClient {
           bossesDefeated: 0,
           streak: 0,
           maxStreak: 0,
-        })
-      );
+        });
 
-      this.attachFirebaseRoomListener(db, params.pin);
+        // Partial atomic multi-path update registers player & device lock together
+        await update(ref(db, `rooms/${params.pin}`), {
+          [`players/${safePid}`]: newPlayerPayload,
+          [`devices/${safeDeviceId}`]: {
+            playerId: safePid,
+            name: params.name,
+            fpHash: params.fpHash,
+            registeredAt: Date.now(),
+          },
+        });
+
+        this.attachPlayerIsolatedListeners(
+          db,
+          params.pin,
+          safePid,
+          statusRaw,
+          questions,
+          newPlayerPayload as unknown as Record<string, unknown>
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể kết nối phòng chơi.';
+        this.emitError('JOIN_ERROR', `Lỗi kết nối: ${msg}. Vui lòng thử lại.`);
+      }
       return;
     }
 
@@ -1239,29 +1524,71 @@ export class GameSyncClient {
         return current;
       };
 
-      // Resilient write: try runTransaction (with retry), then fallback to direct get+update
+      // Partial update with retry (only writes changed fields, never overwrites entire player object)
       let committed = false;
-      for (let attempt = 0; attempt < 2 && !committed; attempt++) {
-        try {
-          const tx = await runTransaction(playerRef, (current) => {
-            if (!current) return current;
-            return applyAnswerMutation({ ...current });
-          });
-          committed = tx.committed;
-        } catch {
-          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      const retryDelays = [0, 350, 900];
+      for (let attempt = 0; attempt < retryDelays.length && !committed; attempt++) {
+        if (retryDelays[attempt] > 0) {
+          await new Promise((r) => setTimeout(r, retryDelays[attempt]));
         }
-      }
-
-      if (!committed) {
         try {
           const snap = await get(playerRef);
-          if (snap.exists()) {
-            const mutated = applyAnswerMutation({ ...(snap.val() as Record<string, unknown>) });
-            await update(playerRef, stripUndefined(mutated));
+          if (!snap.exists()) return;
+          const current = (snap.val() || {}) as Record<string, unknown>;
+          if (current.status === 'disqualified') return;
+
+          const existingAnswers = toArray<PlayerAnswerRecord>(current.answers);
+          const minExpectedNext = Math.min(
+            totalQuestions,
+            Math.max(existingAnswers.length, qIdx >= 0 ? qIdx + 1 : 0)
+          );
+
+          if (existingAnswers.some((a) => a.questionId === params.questionId)) {
+            if (Number(current.currentQuestionIndex || 0) < minExpectedNext) {
+              const repairPatch: Record<string, unknown> = {
+                currentQuestionIndex: minExpectedNext,
+                currentMap: Math.min(
+                  5,
+                  Math.floor(minExpectedNext / Math.max(1, Math.ceil(totalQuestions / 6)))
+                ),
+                lastActiveAt: Date.now(),
+              };
+              if (minExpectedNext >= totalQuestions) {
+                repairPatch.status = 'finished';
+              }
+              await update(playerRef, repairPatch);
+            }
+            committed = true;
+            return;
           }
+
+          const mutated = applyAnswerMutation({ ...current });
+          const nextAnswers = toArray<PlayerAnswerRecord>(mutated.answers);
+          const lastRecord = nextAnswers[nextAnswers.length - 1];
+          const answerKey = String(Math.max(0, nextAnswers.length - 1));
+
+          const partialPatch: Record<string, unknown> = {
+            score: mutated.score,
+            totalTimeMs: mutated.totalTimeMs,
+            currentQuestionIndex: mutated.currentQuestionIndex,
+            currentMap: mutated.currentMap,
+            streak: mutated.streak,
+            maxStreak: mutated.maxStreak,
+            bossesDefeated: Number(mutated.bossesDefeated || 0),
+            powerUps: mutated.powerUps,
+            lastActiveAt: mutated.lastActiveAt,
+          };
+          if (mutated.status === 'finished') {
+            partialPatch.status = 'finished';
+          }
+          if (lastRecord) {
+            partialPatch[`answers/${answerKey}`] = stripUndefined(lastRecord);
+          }
+
+          await update(playerRef, stripUndefined(partialPatch));
+          committed = true;
         } catch {
-          // Offline queue or transient error; local optimistic progress keeps player moving
+          // Will retry with backoff
         }
       }
       return;
@@ -1383,32 +1710,46 @@ export class GameSyncClient {
       };
 
       let committed = false;
-      for (let attempt = 0; attempt < 2 && !committed; attempt++) {
-        try {
-          const txResult = await runTransaction(playerRef, (current) => {
-            if (!current) return current;
-            recordedCheat = false;
-            logEntry = null;
-            return applyCheatMutation({ ...current });
-          });
-          committed = txResult.committed;
-        } catch {
-          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      const retryDelays = [0, 350, 900];
+      for (let attempt = 0; attempt < retryDelays.length && !committed; attempt++) {
+        if (retryDelays[attempt] > 0) {
+          await new Promise((r) => setTimeout(r, retryDelays[attempt]));
         }
-      }
-
-      if (!committed) {
         try {
           const snap = await get(playerRef);
-          if (snap.exists()) {
-            recordedCheat = false;
-            logEntry = null;
-            const mutated = applyCheatMutation({ ...(snap.val() as Record<string, unknown>) });
-            await update(playerRef, stripUndefined(mutated));
+          if (!snap.exists()) return;
+          recordedCheat = false;
+          logEntry = null;
+          const mutated = applyCheatMutation({ ...((snap.val() || {}) as Record<string, unknown>) });
+          if (!recordedCheat) {
             committed = true;
+            return;
           }
+          const nextAnswers = toArray<PlayerAnswerRecord>(mutated.answers);
+          const lastRecord = nextAnswers[nextAnswers.length - 1];
+          const partialPatch: Record<string, unknown> = {
+            cheatWarnings: mutated.cheatWarnings,
+            violations: mutated.violations,
+            streak: 0,
+            totalTimeMs: mutated.totalTimeMs,
+            currentQuestionIndex: mutated.currentQuestionIndex,
+            currentMap: mutated.currentMap,
+            lastActiveAt: mutated.lastActiveAt,
+          };
+          if (mutated.status === 'disqualified' || mutated.status === 'finished') {
+            partialPatch.status = mutated.status;
+          }
+          if (mutated.disqualifyReason) {
+            partialPatch.disqualifyReason = mutated.disqualifyReason;
+          }
+          if (lastRecord && lastRecord.cheated) {
+            partialPatch[`answers/${Math.max(0, nextAnswers.length - 1)}`] = stripUndefined(lastRecord);
+          }
+
+          await update(playerRef, stripUndefined(partialPatch));
+          committed = true;
         } catch {
-          // ignore transient failure
+          // retry
         }
       }
 
@@ -1444,7 +1785,15 @@ export class GameSyncClient {
 
   destroy() {
     if (this.pollTimer) window.clearInterval(this.pollTimer);
-    if (this.firebaseUnsub) this.firebaseUnsub();
+    this.clearFirebaseListeners();
+    if (this.connInfoUnsub) {
+      this.connInfoUnsub();
+      this.connInfoUnsub = null;
+    }
+    if (typeof window !== 'undefined') {
+      if (this.onlineHandler) window.removeEventListener('online', this.onlineHandler);
+      if (this.offlineHandler) window.removeEventListener('offline', this.offlineHandler);
+    }
     this.ws?.close();
     this.bc?.close();
   }

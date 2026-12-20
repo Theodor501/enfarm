@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Flame, ShieldAlert, Sparkles, Trophy } from 'lucide-react';
+import { formatCompactMs } from '../utils/scoring';
 
 interface GlassScorePanelProps {
   totalScore: number;
@@ -98,29 +99,29 @@ export const GlassScorePanel: React.FC<GlassScorePanelProps> = ({
       >
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full blur-2xl opacity-75 ${
+          className={`hidden sm:block pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full blur-2xl opacity-75 ${
             cheated ? 'bg-red-300/60' : isPositive ? 'bg-emerald-300/70' : 'bg-slate-300/50'
           }`}
         />
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute -bottom-10 -right-8 w-40 h-40 rounded-full blur-2xl opacity-75 ${
+          className={`hidden sm:block pointer-events-none absolute -bottom-10 -right-8 w-40 h-40 rounded-full blur-2xl opacity-75 ${
             cheated ? 'bg-amber-300/50' : isPositive ? 'bg-amber-300/60' : 'bg-emerald-200/50'
           }`}
         />
 
-        {/* Frosted Glass Panel */}
-        <div className="relative backdrop-blur-xl bg-white/55 border border-white/85 rounded-2xl px-4 py-5 sm:px-6 sm:py-6 text-center shadow-[0_12px_32px_-8px_rgba(20,83,45,0.16),inset_0_1px_1px_rgba(255,255,255,0.95)] overflow-hidden">
+        {/* Frosted Glass Panel (lightweight translucent gradient on mobile, full blur on sm+) */}
+        <div className="relative bg-white/88 sm:bg-white/55 sm:backdrop-blur-xl border border-white/90 rounded-2xl px-4 py-5 sm:px-6 sm:py-6 text-center shadow-[0_12px_32px_-8px_rgba(20,83,45,0.16),inset_0_1px_1px_rgba(255,255,255,0.95)] overflow-hidden">
           {/* Subtle Specular Glass Sheen */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-streak-shimmer"
+            className="hidden sm:block pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-streak-shimmer"
           />
 
           {/* Top Status Pill + Time */}
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 mb-3">
             <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold backdrop-blur-md border shadow-xs ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold sm:backdrop-blur-md border shadow-xs ${
                 cheated
                   ? 'bg-red-500/15 border-red-400/50 text-red-700'
                   : isPositive
@@ -144,8 +145,8 @@ export const GlassScorePanel: React.FC<GlassScorePanelProps> = ({
               </span>
             </span>
 
-            <span className="font-mono text-xs font-bold text-[#334155]/85 tabular-nums bg-white/60 border border-white/80 px-2.5 py-1 rounded-full">
-              {timeTakenMs.toLocaleString('vi-VN')} ms
+            <span className="font-mono text-xs font-bold text-[#334155]/85 tabular-nums bg-white/80 sm:bg-white/60 border border-white/80 px-2.5 py-1 rounded-full">
+              {formatCompactMs(timeTakenMs)}
             </span>
           </div>
 
@@ -159,10 +160,10 @@ export const GlassScorePanel: React.FC<GlassScorePanelProps> = ({
                 counting ? 'scale-105' : 'scale-100'
               } bg-clip-text text-transparent ${
                 cheated
-                  ? 'bg-gradient-to-b from-red-600 via-rose-500 to-red-800 drop-shadow-[0_4px_12px_rgba(220,38,38,0.2)]'
+                  ? 'bg-gradient-to-b from-red-600 via-rose-500 to-red-800 sm:drop-shadow-[0_4px_12px_rgba(220,38,38,0.2)]'
                   : isPositive
-                  ? 'bg-gradient-to-b from-[#047857] via-[#16A34A] to-[#0F766E] drop-shadow-[0_6px_16px_rgba(22,163,74,0.28)]'
-                  : 'bg-gradient-to-b from-slate-600 via-slate-700 to-slate-900 drop-shadow-[0_4px_10px_rgba(15,23,42,0.12)]'
+                  ? 'bg-gradient-to-b from-[#047857] via-[#16A34A] to-[#0F766E] sm:drop-shadow-[0_6px_16px_rgba(22,163,74,0.28)]'
+                  : 'bg-gradient-to-b from-slate-600 via-slate-700 to-slate-900 sm:drop-shadow-[0_4px_10px_rgba(15,23,42,0.12)]'
               }`}
             >
               {displayedScore.toLocaleString('vi-VN')}
@@ -170,10 +171,10 @@ export const GlassScorePanel: React.FC<GlassScorePanelProps> = ({
 
             {streakBonus > 0 && !cheated && (
               <div className="pt-1.5 flex items-center justify-center">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#FEF3C7]/90 to-[#FDE68A]/90 border border-[#F59E0B]/50 text-[#92400E] font-mono text-xs font-extrabold shadow-xs backdrop-blur-sm">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#FEF3C7]/95 to-[#FDE68A]/95 border border-[#F59E0B]/50 text-[#92400E] font-mono text-xs font-extrabold shadow-xs">
                   <Flame className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
-                    +{streakBonus}đ Win Streak x{streakAfter}
+                    +{streakBonus} Win Streak x{streakAfter}
                   </span>
                 </span>
               </div>

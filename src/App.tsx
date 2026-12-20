@@ -22,6 +22,7 @@ import { SyncConfigModal } from './components/SyncConfigModal';
 import { OUTFITS } from './data/outfits';
 import { AVATARS } from './data/questions';
 import { AvatarId, OutfitId } from './types/game';
+import { clearPlayerSession, loadPlayerSession } from './utils/sessionStorage';
 import { soundFx } from './utils/soundFx';
 
 type AppMode = 'home' | 'host' | 'player' | 'solo';
@@ -52,11 +53,27 @@ export default function App() {
   };
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pinFromUrl = params.get('pin');
-    if (pinFromUrl && /^\d{6}$/.test(pinFromUrl.trim())) {
-      setInitialPin(pinFromUrl.trim());
-      setMode('player');
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pinFromUrl = params.get('pin');
+      if (pinFromUrl && /^\d{6}$/.test(pinFromUrl.trim())) {
+        setInitialPin(pinFromUrl.trim());
+        setMode('player');
+        return;
+      }
+
+      const savedSession = loadPlayerSession();
+      if (savedSession && savedSession.status !== 'finished') {
+        setInitialPin(savedSession.roomPin);
+        if (savedSession.name) {
+          setPlayerName(savedSession.name);
+        }
+        setSelectedAvatar(savedSession.avatarId);
+        setSelectedOutfit(savedSession.outfitId);
+        setMode('player');
+      }
+    } catch {
+      // Safe fallback to home screen
     }
   }, []);
 
@@ -80,6 +97,7 @@ export default function App() {
         mode={mode}
         onNameChange={updatePlayerName}
         onBackHome={() => {
+          clearPlayerSession();
           setInitialPin('');
           if (window.location.search) {
             window.history.replaceState({}, '', window.location.pathname);
